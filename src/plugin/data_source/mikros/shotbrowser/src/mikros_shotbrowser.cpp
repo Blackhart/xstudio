@@ -20,6 +20,7 @@
 
 #include <caf/actor_registry.hpp>
 
+#include <exception>
 #include <filesystem>
 
 namespace trace = xstudio::mikros_shotbrowser::log;
@@ -123,10 +124,16 @@ MikrosShotBrowser::MikrosShotBrowser(
     caf::actor_config &cfg, const utility::JsonStore &init_settings)
     : plugin::StandardPlugin(cfg, "MikrosShotBrowserPlugin", init_settings) {
 
-    dal::initialize(); ///< The shot browser context exists before any screen reads it.
-    shot_browser_ = std::make_unique<ShotBrowser>(*this);
-    logSettings();       ///< Each environment variable, and whether it is set or default.
-    logWriteLocations(); ///< Preferences file and thumbnail directory, resolved now.
+    try {
+        dal::initialize(); ///< The shot browser context exists before any screen reads it.
+        shot_browser_ = std::make_unique<ShotBrowser>(*this);
+        logSettings();       ///< Each environment variable, and whether it is set or default.
+        logWriteLocations(); ///< Preferences file and thumbnail directory, resolved now.
+    } catch (const std::exception &err) {
+        // A missing SHOTGRID_MAPPING throws inside this constructor. Letting it
+        // escape destroys the actor while it is already a broadcast subscriber.
+        trace::error(std::string("shot browser session: ") + err.what());
+    }
     make_behavior(); ///< Sets the actor address the attributes already use.
     connect_to_ui();
     joinPreviewFocusEvents(); ///< Drop `preview` when the viewport leaves that playlist.

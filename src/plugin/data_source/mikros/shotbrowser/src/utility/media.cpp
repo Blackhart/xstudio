@@ -31,11 +31,14 @@
 #include <QNetworkRequest>
 #include <QUrl>
 
+#include <algorithm>
 #include <fstream>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <thread>
+#include <unordered_set>
 #include <utility>
 
 using namespace xstudio;
@@ -445,17 +448,23 @@ void selectMediaByUuid(
 }
 
 /**
- * @brief Spawns sources, stamps the version id, and adds media to the playlist (no select).
+ * @brief Spawns sources and a media actor stamped with the ShotGrid version id.
+ *
+ * Does not add the media to a playlist. An empty path pair returns a null actor.
+ *
+ * @param panel Panel actor that owns the spawned actors.
+ * @param paths Local frames spec and/or movie path.
+ * @param name Media display name.
+ * @param versionId ShotGrid version id stored under `/metadata/mikros/version`.
+ * @param rate Playlist rate applied to each source.
+ * @return The media uuid and actor, or a null actor when no source could be built.
  */
-void placeVersionMedia(
+utility::UuidActor spawnVersionMedia(
     plugin::StandardPlugin &panel,
-    caf::actor playlist,
     const ResolvedVersionPaths &paths,
     const std::string &name,
     std::int64_t versionId,
-    const utility::FrameRate &rate,
-    std::function<void(utility::UuidActor)> then_ok,
-    std::function<void(const caf::error &)> then_err) {
+    const utility::FrameRate &rate) {
     utility::UuidActorVector sources;
     utility::Uuid movieSource;
     utility::Uuid framesSource;
@@ -480,15 +489,11 @@ void placeVersionMedia(
                 framesSource = uuid;
             }
         } catch (const std::exception &caught) {
-            log::failure(caught);
+            log::failure(caught); ///< A bad sequence spec must not drop the movie source.
         }
     }
     if (sources.empty()) {
-        log::error("add_version_to_playlist no sources");
-        if (then_err) {
-            then_err(caf::make_error(xstudio_error::error, "no media sources"));
-        }
-        return;
+        return {};
     }
     const utility::Uuid mediaId = utility::Uuid::generate();
     const std::string mediaName = name.empty() ? "Version" : name;
@@ -496,7 +501,31 @@ void placeVersionMedia(
     stampVersionId(mediaActor, versionId); ///< Persist ShotGrid id for later dedupe.
     const utility::Uuid active = movieSource.is_null() ? framesSource : movieSource;
     anon_mail(media::current_media_source_atom_v, active).send(mediaActor);
-    panel.mail(playlist::add_media_atom_v, utility::UuidActor(mediaId, mediaActor), utility::Uuid())
+    return utility::UuidActor(mediaId, mediaActor);
+}
+
+/**
+ * @brief Spawns sources, stamps the version id, and adds media to the playlist (no select).
+ */
+void placeVersionMedia(
+    plugin::StandardPlugin &panel,
+    caf::actor playlist,
+    const ResolvedVersionPaths &paths,
+    const std::string &name,
+    std::int64_t versionId,
+    const utility::FrameRate &rate,
+    std::function<void(utility::UuidActor)> then_ok,
+    std::function<void(const caf::error &)> then_err) {
+    const utility::UuidActor media =
+        spawnVersionMedia(panel, paths, name, versionId, rate);
+    if (!media.actor()) {
+        log::error("add_version_to_playlist no sources");
+        if (then_err) {
+            then_err(caf::make_error(xstudio_error::error, "no media sources"));
+        }
+        return;
+    }
+    panel.mail(playlist::add_media_atom_v, media, utility::Uuid())
         .request(playlist, caf::infinite)
         .then(
             [then_ok = std::move(then_ok)](const utility::UuidActor &added) {
@@ -969,6 +998,312 @@ void openVersion(plugin::StandardPlugin &panel, const utility::JsonStore &reques
         });
 }
 
+namespace {
+
+/**
+ * @brief One playlist version whose paths are local and ready to spawn.
+ */
+struct ReadyPlaylistMedia {
+    std::int64_t id = 0;     ///< ShotGrid version id.
+    std::string name;        ///< Media display name.
+    std::string frames_spec; ///< Sequence path xSTUDIO accepts. Empty when none.
+    std::string movie_path;  ///< Local movie file or downloaded cache. Empty when none.
+};
+
+/**
+ * @brief Resolves frames once, then a movie already on disk or in the cache.
+ *
+ * Does not request a signed URL and does not scan the sequence twice.
+ *
+ * @param projectId Project id for the movie cache folder.
+ * @param row Version row from `findVersionsForPlaylist`.
+ * @return Paths filled where a local file exists. Both paths may be empty.
+ */
+ReadyPlaylistMedia localPaths(std::int64_t projectId, const poco::PlaylistVersionMedia &row) {
+    ReadyPlaylistMedia ready;
+    ready.id = row.id;
+    ready.name = row.name;
+    ready.frames_spec = sequenceSpec(row.frames, row.frame_range); ///< One directory listing.
+    if (regularFile(row.movie)) {
+        ready.movie_path = row.movie;
+    } else {
+        const std::filesystem::path cache = movieCachePath(projectId, row.id);
+        if (regularFile(cache.string())) {
+            ready.movie_path = cache.string(); ///< Reuse a previous download.
+        }
+    }
+    return ready;
+}
+
+/**
+ * @brief Turns playlist version rows into local paths, downloading only the gaps.
+ *
+ * Versions that still have no frames spec and no movie path are dropped.
+ *
+ * @param projectId Project id for the movie cache folder.
+ * @param rows Ordered rows from `findVersionsForPlaylist`.
+ * @return Rows that can be spawned, in the same order.
+ */
+std::vector<ReadyPlaylistMedia> resolvePlaylistMedia(
+    std::int64_t projectId, const std::vector<poco::PlaylistVersionMedia> &rows) {
+    std::vector<ReadyPlaylistMedia> ready;
+    ready.reserve(rows.size());
+    std::vector<std::int64_t> needUrl;
+    for (const poco::PlaylistVersionMedia &row : rows) {
+        ReadyPlaylistMedia item = localPaths(projectId, row);
+        if (item.frames_spec.empty() && item.movie_path.empty()) {
+            needUrl.push_back(row.id); ///< Signed URL is the remaining source.
+        }
+        ready.push_back(std::move(item));
+    }
+    if (!needUrl.empty()) {
+        const std::vector<poco::VersionTranscodedMedia> urls =
+            dal::findVersionTranscodedMovies(needUrl); ///< One find for every gap.
+        std::map<std::int64_t, std::string> byId;
+        for (const poco::VersionTranscodedMedia &url : urls) {
+            byId.emplace(url.id, url.uploaded_movie);
+        }
+        for (ReadyPlaylistMedia &item : ready) {
+            if (!item.frames_spec.empty() || !item.movie_path.empty()) {
+                continue;
+            }
+            const auto found = byId.find(item.id);
+            if (found == byId.end() || found->second.empty()) {
+                continue;
+            }
+            const std::filesystem::path cache = movieCachePath(projectId, item.id);
+            writeMovie(cache, fetchMovie(found->second)); ///< Cache the signed movie.
+            if (regularFile(cache.string())) {
+                item.movie_path = cache.string();
+            }
+        }
+    }
+    ready.erase(
+        std::remove_if(
+            ready.begin(),
+            ready.end(),
+            [](const ReadyPlaylistMedia &item) {
+                return item.frames_spec.empty() && item.movie_path.empty();
+            }),
+        ready.end());
+    return ready;
+}
+
+/**
+ * @brief Loads and resolves every version of one playlist on a detached thread.
+ *
+ * Request and reply use `utility::JsonStore`. The reply `media` array holds
+ * `id`, `name`, `framesSpec`, and `moviePath` for versions that have a path.
+ */
+class RetrievePlaylistMediaActor : public caf::event_based_actor {
+  public:
+    /**
+     * @brief Builds an actor that waits for one playlist-media request.
+     * @param cfg CAF actor config.
+     */
+    explicit RetrievePlaylistMediaActor(caf::actor_config &cfg) : caf::event_based_actor(cfg) {}
+
+    /** @brief Name shown in CAF logs. */
+    const char *name() const override { return "RetrievePlaylistMediaActor"; }
+
+    /**
+     * @brief Runs the playlist find and the path resolve.
+     * @return The one-shot behavior.
+     */
+    caf::behavior make_behavior() override {
+        return {
+            [](const utility::JsonStore &request) -> utility::JsonStore {
+                nlohmann::json media = nlohmann::json::array();
+                try {
+                    const std::int64_t playlistId = request.value("playlistId", std::int64_t{0});
+                    const std::int64_t projectId = request.value("projectId", std::int64_t{0});
+                    const std::vector<poco::PlaylistVersionMedia> rows =
+                        dal::findVersionsForPlaylist(playlistId);
+                    const std::vector<ReadyPlaylistMedia> ready =
+                        resolvePlaylistMedia(projectId, rows);
+                    for (const ReadyPlaylistMedia &item : ready) {
+                        media.push_back(
+                            {{"id", item.id},
+                             {"name", item.name},
+                             {"framesSpec", item.frames_spec},
+                             {"moviePath", item.movie_path}});
+                    }
+                } catch (const std::exception &caught) {
+                    log::failure(caught); ///< A failed retrieve must not take the panel down.
+                }
+                return utility::JsonStore(nlohmann::json{{"media", std::move(media)}});
+            },
+        };
+    }
+};
+
+/**
+ * @brief Spawns a detached actor that resolves every version of one playlist.
+ * @param panel Panel actor that owns the request.
+ * @param playlistId ShotGrid playlist id.
+ * @param projectId Project id for the movie cache folder.
+ * @param then_ok Called on the panel actor with rows that have a local path.
+ * @param then_err Called on the panel actor when the request fails.
+ */
+void retrievePlaylistMedia(
+    plugin::StandardPlugin &panel,
+    std::int64_t playlistId,
+    std::int64_t projectId,
+    std::function<void(std::vector<ReadyPlaylistMedia>)> then_ok,
+    std::function<void(const caf::error &)> then_err) {
+    const utility::JsonStore request(
+        nlohmann::json{{"playlistId", playlistId}, {"projectId", projectId}});
+    auto worker = panel.system().spawn<RetrievePlaylistMediaActor, caf::detached>();
+    panel.mail(request)
+        .request(worker, caf::infinite)
+        .then(
+            [then_ok = std::move(then_ok)](const utility::JsonStore &payload) {
+                if (!then_ok) {
+                    return;
+                }
+                std::vector<ReadyPlaylistMedia> ready;
+                const auto &rows = payload.value("media", nlohmann::json::array());
+                if (rows.is_array()) {
+                    ready.reserve(rows.size());
+                    for (const auto &row : rows) {
+                        if (!row.is_object()) {
+                            continue;
+                        }
+                        ReadyPlaylistMedia item;
+                        item.id = row.value("id", std::int64_t{0});
+                        item.name = row.value("name", std::string());
+                        item.frames_spec = row.value("framesSpec", std::string());
+                        item.movie_path = row.value("moviePath", std::string());
+                        ready.push_back(std::move(item));
+                    }
+                }
+                then_ok(std::move(ready));
+            },
+            [then_err = std::move(then_err)](const caf::error &err) {
+                if (then_err) {
+                    then_err(err);
+                }
+            });
+}
+
+/**
+ * @brief Collects ShotGrid version ids already stamped on media in `playlist`.
+ * @param panel Panel actor that owns the request.
+ * @param playlist Playlist whose media are inspected.
+ * @param then_ok Called with the set of stamped ids. Empty when the playlist has no media.
+ * @param then_err Called when listing media fails.
+ */
+void collectStampedVersionIds(
+    plugin::StandardPlugin &panel,
+    caf::actor playlist,
+    std::function<void(std::unordered_set<std::int64_t>)> then_ok,
+    std::function<void(const caf::error &)> then_err) {
+    panel.mail(playlist::get_media_atom_v)
+        .request(playlist, caf::infinite)
+        .then(
+            [&panel, then_ok = std::move(then_ok)](const std::vector<utility::UuidActor> &media) {
+                auto ids = std::make_shared<std::unordered_set<std::int64_t>>();
+                if (media.empty()) {
+                    if (then_ok) {
+                        then_ok(std::move(*ids));
+                    }
+                    return;
+                }
+                auto remaining = std::make_shared<std::size_t>(media.size());
+                for (const utility::UuidActor &ua : media) {
+                    panel.mail(
+                             json_store::get_json_atom_v,
+                             utility::Uuid(),
+                             std::string(kMikrosVersionMetaPath))
+                        .request(ua.actor(), caf::infinite)
+                        .then(
+                            [remaining, ids, then_ok](const utility::JsonStore &meta) {
+                                const std::int64_t versionId = meta.value("id", std::int64_t{0});
+                                if (versionId != 0) {
+                                    ids->insert(versionId);
+                                }
+                                if (--(*remaining) == 0 && then_ok) {
+                                    then_ok(std::move(*ids));
+                                }
+                            },
+                            [remaining, ids, then_ok](const caf::error &) {
+                                if (--(*remaining) == 0 && then_ok) {
+                                    then_ok(std::move(*ids));
+                                }
+                            });
+                }
+            },
+            [then_err = std::move(then_err)](const caf::error &err) {
+                if (then_err) {
+                    then_err(err);
+                }
+            });
+}
+
+/**
+ * @brief Spawns the versions that are not already in `playlist`, then adds them once.
+ *
+ * One metadata scan skips ids already stamped. The vector `add_media` lets the
+ * playhead learn every duration before it rebuilds the timeline.
+ *
+ * @param panel Panel actor that owns media actors.
+ * @param playlist Target playlist.
+ * @param ready Resolved rows in playlist order.
+ */
+void addResolvedPlaylistMedia(
+    plugin::StandardPlugin &panel,
+    const utility::UuidActor &playlist,
+    const std::vector<ReadyPlaylistMedia> &ready) {
+    if (!playlist.actor()) {
+        log::error("open_playlist playlist missing");
+        return;
+    }
+    collectStampedVersionIds(
+        panel,
+        playlist.actor(),
+        [&panel, playlist, ready](std::unordered_set<std::int64_t> present) {
+            panel.mail(session::media_rate_atom_v)
+                .request(playlist.actor(), caf::infinite)
+                .then(
+                    [&panel, playlist, ready, present = std::move(present)](
+                        const utility::FrameRate &rate) {
+                        utility::UuidActorVector medias;
+                        for (const ReadyPlaylistMedia &item : ready) {
+                            if (present.count(item.id) != 0) {
+                                continue; ///< Already stamped in this playlist.
+                            }
+                            const utility::UuidActor media = spawnVersionMedia(
+                                panel,
+                                ResolvedVersionPaths{item.frames_spec, item.movie_path},
+                                item.name,
+                                item.id,
+                                rate);
+                            if (media.actor()) {
+                                medias.push_back(media);
+                            }
+                        }
+                        if (medias.empty()) {
+                            return;
+                        }
+                        panel.mail(playlist::add_media_atom_v, medias, utility::Uuid())
+                            .request(playlist.actor(), caf::infinite)
+                            .then(
+                                [](bool) {},
+                                [](const caf::error &err) {
+                                    log::error("open_playlist add " + caf::to_string(err));
+                                });
+                    },
+                    [](const caf::error &err) {
+                        log::error("open_playlist rate " + caf::to_string(err));
+                    });
+        },
+        [](const caf::error &err) {
+            log::error("open_playlist list media " + caf::to_string(err));
+        });
+}
+
+} // namespace
+
 void openPlaylist(
     plugin::StandardPlugin &panel,
     std::int64_t playlistId,
@@ -977,87 +1312,20 @@ void openPlaylist(
     if (playlistId == 0) {
         return;
     }
-    retrieveVersionsForPlaylist(
+    retrievePlaylistMedia(
         panel,
         playlistId,
-        [&panel, playlistId, projectId, playlistName](
-            std::vector<poco::PlaylistVersionLink> versions) {
+        projectId,
+        [&panel, playlistId, playlistName](std::vector<ReadyPlaylistMedia> ready) {
             createPlaylist(
                 panel,
                 playlistName,
-                [&panel, playlistId, projectId, versions = std::move(versions)](
+                [&panel, playlistId, ready = std::move(ready)](
                     utility::UuidActor playlist, std::string resolvedName) {
-                    auto versionsPtr = std::make_shared<std::vector<poco::PlaylistVersionLink>>(
-                        std::move(versions));
-                    auto index = std::make_shared<std::size_t>(0);
-                    auto addNext = std::make_shared<std::function<void()>>();
-                    *addNext =
-                        [&panel,
-                         playlist,
-                         projectId,
-                         playlistId,
-                         versionsPtr,
-                         resolvedName = std::move(resolvedName),
-                         index,
-                         addNext]() {
-                            if (*index >= versionsPtr->size()) {
-                                log::info(
-                                    "open_playlist done playlist=" + resolvedName + "|" +
-                                    std::to_string(playlistId) + " count=" +
-                                    std::to_string(versionsPtr->size()));
-                                return;
-                            }
-                            const poco::PlaylistVersionLink link = (*versionsPtr)[*index];
-                            ++(*index);
-                            const utility::JsonStore mediaRequest({
-                                {"versionId", link.id},
-                                {"projectId", projectId},
-                                {"frameRange", std::string()},
-                                {"frames", std::string()},
-                                {"movie", std::string()},
-                                {"uploadedMovie", std::string()}});
-                            retrieveVersionMedia(
-                                panel,
-                                mediaRequest,
-                                [&panel, playlist, link, addNext](ResolvedVersionPaths paths) {
-                                    addVersionToPlaylist(
-                                        panel,
-                                        playlist,
-                                        paths,
-                                        link.name,
-                                        link.id,
-                                        [&panel, playlist, link, addNext](utility::UuidActor) {
-                                            selectAddedMedia(
-                                                panel,
-                                                playlist,
-                                                link.id,
-                                                [addNext](utility::UuidActor) {
-                                                    (*addNext)();
-                                                },
-                                                [addNext, link](const caf::error &err) {
-                                                    log::error(
-                                                        "open_playlist select versionId=" +
-                                                        std::to_string(link.id) + " " +
-                                                        caf::to_string(err));
-                                                    (*addNext)();
-                                                });
-                                        },
-                                        [addNext, link](const caf::error &err) {
-                                            log::error(
-                                                "open_playlist add versionId=" +
-                                                std::to_string(link.id) + " " +
-                                                caf::to_string(err));
-                                            (*addNext)();
-                                        });
-                                },
-                                [addNext, link](const caf::error &err) {
-                                    log::error(
-                                        "open_playlist retrieve versionId=" +
-                                        std::to_string(link.id) + " " + caf::to_string(err));
-                                    (*addNext)();
-                                });
-                        };
-                    (*addNext)();
+                    addResolvedPlaylistMedia(panel, playlist, ready);
+                    log::info(
+                        "open_playlist playlist=" + resolvedName + "|" +
+                        std::to_string(playlistId) + " count=" + std::to_string(ready.size()));
                 },
                 [playlistId](const caf::error &err) {
                     log::error(

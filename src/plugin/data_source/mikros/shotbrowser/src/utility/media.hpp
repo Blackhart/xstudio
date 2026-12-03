@@ -232,10 +232,11 @@ void selectAddedMedia(
 void openVersion(plugin::StandardPlugin &panel, const utility::JsonStore &request);
 
 /**
- * @brief Loads playlist version links, creates one xSTUDIO playlist, then adds and selects each.
+ * @brief Loads every version of one playlist, creates the xSTUDIO playlist, then adds them once.
  *
- * Clears the ephemeral `preview` playlist first. For each version:
- * `add_version_to_playlist` then `selectAddedMedia`, one at a time.
+ * Path resolution finishes before the playlist is created. Media already stamped
+ * with a version id are skipped. The rest are added in one `add_media` call.
+ * Nothing is selected.
  *
  * @param panel Panel actor used for retrieve, session, and media spawn.
  * @param playlistId ShotGrid playlist id.

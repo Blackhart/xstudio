@@ -212,11 +212,36 @@ poco::NoteDetail mapNote(const pms::Record &record) {
 }
 
 /**
+ * @brief Opens the shared schema for UI setup.
+ *
+ * A missing `SHOTGRID_MAPPING` throws from `sharedSession()`. The panel
+ * constructors must still finish so the QML attributes exist.
+ *
+ * @return The schema, or nullptr after the failure is logged once.
+ */
+const pms::Schema *sharedSchema() {
+    try {
+        return &pms::sharedSession().schema();
+    } catch (const std::exception &err) {
+        static bool logged = false;
+        if (!logged) {
+            logged = true;
+            trace::failure(err);
+        }
+        return nullptr;
+    }
+}
+
+/**
  * @brief Status field of the note entity, when the schema declares it.
  * @return The field, or null when note or status is missing.
  */
 const pms::FieldSpec *noteStatusField() {
-    const pms::EntitySpec *note = pms::sharedSession().schema().entity("note");
+    const pms::Schema *schema = sharedSchema();
+    if (!schema) {
+        return nullptr;
+    }
+    const pms::EntitySpec *note = schema->entity("note");
     if (!note) {
         return nullptr;
     }
@@ -356,7 +381,7 @@ poco::ProjectDetail mapProject(const pms::Record &record) {
 } // namespace
 
 void initialize() {
-    pms::sharedSession(); ///< Process-wide session; Shot Browser may already own it.
+    sharedSchema(); ///< Process-wide session; a missing mapping leaves the panel built.
 }
 
 std::optional<poco::VersionDetail> findVersionDetailById(std::int64_t versionId) {
@@ -590,7 +615,11 @@ std::vector<poco::NoteDetail> findNotesByVersionId(std::int64_t versionId) {
 
 StatusStyle statusStyle(const std::string &entityName, const std::string &fieldKey) {
     StatusStyle style;
-    const pms::EntitySpec *entity = pms::sharedSession().schema().entity(entityName);
+    const pms::Schema *schema = sharedSchema();
+    if (!schema) {
+        return style;
+    }
+    const pms::EntitySpec *entity = schema->entity(entityName);
     if (!entity) {
         return style; ///< Unknown entity: the screen keeps an empty map.
     }

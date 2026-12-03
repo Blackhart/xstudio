@@ -6,6 +6,11 @@
 #include "xstudio/utility/logging.hpp"
 #include "xstudio/utility/uuid.hpp"
 
+#include <caf/blocking_actor.hpp>
+#include <caf/scheduled_actor.hpp>
+
+#include <vector>
+
 using namespace xstudio;
 using namespace xstudio::broadcast;
 using namespace xstudio::utility;
@@ -13,6 +18,38 @@ using namespace caf;
 
 static std::atomic<int> count{0};
 static std::atomic<int> actor_count{0};
+
+namespace {
+
+/**
+ * @brief True when `handle` refers to an actor that can take a message.
+ *
+ * `abstract_actor::enqueue` is pure virtual. That base vtable is installed
+ * while a derived actor is still under construction and again while it is
+ * being destroyed. A non-null vtable pointer is not enough: `send_as` still
+ * lands on `__cxa_pure_virtual`.
+ *
+ * @param handle Upgraded subscriber handle.
+ * @return False when the handle is empty or the dynamic type is still the base.
+ */
+bool actorCanReceive(const caf::actor &handle) {
+    if (!handle) {
+        return false;
+    }
+    auto *object = caf::actor_cast<caf::abstract_actor *>(handle);
+    if (!object) {
+        return false;
+    }
+    // Storage is one cache line after the control block. The first word is the
+    // vtable and stays null until the constructor writes it.
+    if (*reinterpret_cast<void *const *>(object) == nullptr) {
+        return false;
+    }
+    return dynamic_cast<caf::scheduled_actor *>(object) != nullptr ||
+           dynamic_cast<caf::blocking_actor *>(object) != nullptr;
+}
+
+} // namespace
 
 BroadcastActor::BroadcastActor(caf::actor_config &cfg, caf::actor owner)
     : caf::event_based_actor(cfg) {
@@ -163,29 +200,29 @@ void BroadcastActor::init() {
             //     to_string(msg)
             // );
 
+            // Copy: a handler may leave the group and erase a subscriber mid-loop.
+            const std::vector<caf::actor_addr> subscribers(
+                subscribers_.begin(), subscribers_.end());
             if (current_sender() == nullptr or not current_sender()) {
-                for (const auto &i : subscribers_) {
-                    // spdlog::warn("{} {} Anon Forward {}",
-                    // to_string(caf::actor_cast<caf::actor>(this)),
-                    // to_string(current_sender()), to_string(caf::actor_cast<caf::actor>(i)));
+                for (const auto &i : subscribers) {
                     try {
-                        mail(msg).send(caf::actor_cast<caf::actor>(i));
+                        auto dest = caf::actor_cast<caf::actor>(i);
+                        if (!actorCanReceive(dest)) {
+                            continue; ///< Subscriber is gone or not constructed yet.
+                        }
+                        mail(msg).send(dest);
                     } catch (...) {
                     }
                 }
             } else {
-                for (const auto &i : subscribers_) {
+                for (const auto &i : subscribers) {
                     // we need to send as if we were delegating..
                     try {
-                        // spdlog::warn("{} {} Forward to {}",
-                        // to_string(caf::actor_cast<caf::actor>(this)),
-                        // to_string(current_sender()),
-                        // to_string(caf::actor_cast<caf::actor>(i)));
-
-                        send_as(
-                            caf::actor_cast<caf::actor>(current_sender()),
-                            caf::actor_cast<caf::actor>(i),
-                            msg);
+                        auto dest = caf::actor_cast<caf::actor>(i);
+                        if (!actorCanReceive(dest)) {
+                            continue; ///< Subscriber is gone or not constructed yet.
+                        }
+                        send_as(caf::actor_cast<caf::actor>(current_sender()), dest, msg);
                     } catch (...) {
                     }
                 }
@@ -196,10 +233,11 @@ void BroadcastActor::init() {
 
 void BroadcastActor::on_exit() {
     // spdlog::warn("notify subscribers or shutdown");
-    for (const auto &i : subscribers_) {
+    const std::vector<caf::actor_addr> subscribers(subscribers_.begin(), subscribers_.end());
+    for (const auto &i : subscribers) {
         try {
             auto sub = caf::actor_cast<caf::actor>(i);
-            if (sub)
+            if (actorCanReceive(sub))
                 anon_mail(broadcast_down_atom_v, caf::actor_cast<caf::actor_addr>(this))
                     .send(sub);
         } catch (...) {

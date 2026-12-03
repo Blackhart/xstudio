@@ -41,6 +41,27 @@ namespace trace = ::xstudio::mikros_shotbrowser::log;
 }
 
 /**
+ * @brief Opens the shared schema for UI setup.
+ *
+ * A missing `SHOTGRID_MAPPING` throws from `sharedSession()`. The panel
+ * constructors must still finish so the QML module is registered.
+ *
+ * @return The schema, or nullptr after the failure is logged once.
+ */
+const pms::Schema *sharedSchema() {
+    try {
+        return &pms::sharedSession().schema();
+    } catch (const std::exception &err) {
+        static bool logged = false;
+        if (!logged) {
+            logged = true;
+            trace::error(std::string("schema: ") + err.what());
+        }
+        return nullptr;
+    }
+}
+
+/**
  * @brief Reads one optional string field.
  * @param record Domain row.
  * @param key Field name, such as `"image"`.
@@ -411,7 +432,11 @@ void initialize() {
  * @return The values in schema order, or empty when the entity or field is missing.
  */
 std::vector<std::string> projectFieldShowList(const std::string &fieldKey) {
-    const pms::EntitySpec *project = pms::sharedSession().schema().entity("project");
+    const pms::Schema *schema = sharedSchema();
+    if (!schema) {
+        return {};
+    }
+    const pms::EntitySpec *project = schema->entity("project");
     if (!project) {
         return {};
     }
@@ -432,7 +457,11 @@ std::vector<std::string> defaultShownProjectTypes() {
 
 StatusStyle statusStyle(const std::string &entityName, const std::string &fieldKey) {
     StatusStyle style;
-    const pms::EntitySpec *entity = pms::sharedSession().schema().entity(entityName);
+    const pms::Schema *schema = sharedSchema();
+    if (!schema) {
+        return style;
+    }
+    const pms::EntitySpec *entity = schema->entity(entityName);
     if (!entity) {
         return style; ///< Unknown entity: the card keeps an empty map.
     }
@@ -512,7 +541,11 @@ void setActiveShelf(std::map<std::string, std::shared_ptr<const pms::ExprNode>> 
 }
 
 std::vector<FilterableField> filterableFields(const std::string &entity) {
-    const pms::EntitySpec *spec = pms::sharedSession().schema().entity(entity);
+    const pms::Schema *schema = sharedSchema();
+    if (!schema) {
+        return {};
+    }
+    const pms::EntitySpec *spec = schema->entity(entity);
     if (!spec) {
         return {};
     }
@@ -533,7 +566,11 @@ std::vector<FilterableField> filterableFields(const std::string &entity) {
 
 std::vector<FilterableField> filterableFieldsForShelves() {
     std::vector<FilterableField> fields;
-    for (const pms::EntitySpec &entity : pms::sharedSession().schema().entities()) {
+    const pms::Schema *schema = sharedSchema();
+    if (!schema) {
+        return fields;
+    }
+    for (const pms::EntitySpec &entity : schema->entities()) {
         if (!entity.shelf) {
             continue; ///< project and note stay out of the shelf editor.
         }
@@ -741,6 +778,52 @@ std::vector<poco::PlaylistVersionLink> findPlaylistVersionLinks(std::int64_t pla
             rows.push_back(poco::PlaylistVersionLink{link.id, link.name});
         }
         return rows;
+    } catch (const std::exception &error) {
+        trace::failure(error);
+        return {};
+    }
+}
+
+std::vector<poco::PlaylistVersionMedia> findVersionsForPlaylist(std::int64_t playlistId) {
+    const std::vector<poco::PlaylistVersionLink> links = findPlaylistVersionLinks(playlistId);
+    if (links.empty()) {
+        return {}; ///< No membership, so the version find is skipped.
+    }
+    try {
+        using namespace pms::version;
+        auto idFilter = (id == links.front().id);
+        for (std::size_t index = 1; index < links.size(); ++index) {
+            idFilter = idFilter || (id == links[index].id);
+        }
+        const pms::Page page = pms::Version()
+                                   .Where(std::move(idFilter))
+                                   .Fields(id, name, frameRange, frames, movie)
+                                   .Limit(links.size())
+                                   .find(pms::sharedSession());
+        std::map<std::int64_t, poco::PlaylistVersionMedia> byId;
+        for (const pms::Record &record : page.rows) {
+            poco::PlaylistVersionMedia row;
+            row.id = std::get<std::int64_t>(record.at("id"));
+            row.name = std::get<std::string>(record.at("name"));
+            row.frame_range = optionalString(record, "frame_range");
+            row.frames = optionalString(record, "frames");
+            row.movie = optionalString(record, "movie");
+            byId.emplace(row.id, std::move(row));
+        }
+        std::vector<poco::PlaylistVersionMedia> ordered;
+        ordered.reserve(links.size());
+        for (const poco::PlaylistVersionLink &link : links) {
+            const auto found = byId.find(link.id);
+            if (found == byId.end()) {
+                continue; ///< The link points at a version the find did not return.
+            }
+            poco::PlaylistVersionMedia row = found->second;
+            if (row.name.empty()) {
+                row.name = link.name; ///< Link label when the version name is blank.
+            }
+            ordered.push_back(std::move(row));
+        }
+        return ordered;
     } catch (const std::exception &error) {
         trace::failure(error);
         return {};

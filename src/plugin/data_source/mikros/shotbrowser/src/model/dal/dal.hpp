@@ -9,6 +9,7 @@
 #include "model/poco/asset.hpp"
 #include "model/poco/playlist.hpp"
 #include "model/poco/playlist_version_link.hpp"
+#include "model/poco/playlist_version_media.hpp"
 #include "model/poco/project.hpp"
 #include "model/poco/sequence_shots.hpp"
 #include "model/poco/version.hpp"
@@ -313,6 +314,18 @@ RowPage<poco::VersionListElement> findVersionListElements(
  * @return Ordered link stubs. Empty when the playlist is missing or the lookup fails.
  */
 std::vector<poco::PlaylistVersionLink> findPlaylistVersionLinks(std::int64_t playlistId);
+
+/**
+ * @brief Playlist versions with the fields needed to spawn playhead media.
+ *
+ * Reads the playlist's `versions` links for order, then one version find of
+ * `id`, `name`, `frame_range`, `frames`, and `movie`. Rows are returned in
+ * link order. A link with no version row is omitted.
+ *
+ * @param playlistId Domain playlist `id`.
+ * @return Ordered media rows. Empty when the playlist is missing or the lookup fails.
+ */
+std::vector<poco::PlaylistVersionMedia> findVersionsForPlaylist(std::int64_t playlistId);
 
 /**
  * @brief Card rows for the given version ids (`Fields` without image or media).

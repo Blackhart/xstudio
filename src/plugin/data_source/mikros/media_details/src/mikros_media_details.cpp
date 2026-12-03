@@ -7,6 +7,7 @@
 #include "mikros_media_details.hpp"
 
 #include "model/dal/dal.hpp"
+#include "model/log.hpp"
 #include "viewModel/media_details.hpp"
 #include "viewModel/version_notes.hpp"
 
@@ -21,9 +22,15 @@ MikrosMediaDetails::MikrosMediaDetails(
     caf::actor_config &cfg, const utility::JsonStore &init_settings)
     : plugin::StandardPlugin(cfg, "MikrosMediaDetailsPlugin", init_settings) {
 
-    dal::initialize(); ///< Shared pms session before the screens load.
-    media_details_ = std::make_unique<MediaDetails>(*this);
-    version_notes_ = std::make_unique<VersionNotes>(*this);
+    try {
+        dal::initialize(); ///< Shared pms session before the screens load.
+        media_details_ = std::make_unique<MediaDetails>(*this);
+        version_notes_ = std::make_unique<VersionNotes>(*this);
+    } catch (const std::exception &err) {
+        // A missing SHOTGRID_MAPPING throws inside this constructor. Letting it
+        // escape destroys the actor while it is already a broadcast subscriber.
+        log::error(std::string("media details session: ") + err.what());
+    }
     make_behavior(); ///< Sets the actor address the attributes already use.
     connect_to_ui();
     listen_to_playhead_events(true); ///< Preview and playlist share the same on-screen media.

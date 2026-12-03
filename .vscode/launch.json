@@ -30,8 +30,16 @@
           "value": "${env:DISPLAY}"
         },
         {
-          "name": "SHOTGRID_URL",
-          "value": "http://shotgrid.fake"
+          "name": "MIKROS_PMS_BACKEND",
+          "value": "fake"
+        },
+        {
+          "name": "PMS_SCHEMA_PATH",
+          "value": "${workspaceFolder}/src/plugin/data_source/mikros/pms/config/schema.yaml"
+        },
+        {
+          "name": "SHOTGRID_MAPPING",
+          "value": "${workspaceFolder}/src/plugin/data_source/mikros/pms/config/shotgrid/mapping.yaml.example"
         }
       ],
       "MIMode": "gdb",
@@ -83,8 +91,16 @@
           "value": "${env:DISPLAY}"
         },
         {
-          "name": "SHOTGRID_URL",
-          "value": "http://shotgrid.fake"
+          "name": "MIKROS_PMS_BACKEND",
+          "value": "fake"
+        },
+        {
+          "name": "PMS_SCHEMA_PATH",
+          "value": "${workspaceFolder}/src/plugin/data_source/mikros/pms/config/schema.yaml"
+        },
+        {
+          "name": "SHOTGRID_MAPPING",
+          "value": "${workspaceFolder}/src/plugin/data_source/mikros/pms/config/shotgrid/mapping.yaml.example"
         }
       ],
       "MIMode": "gdb",
