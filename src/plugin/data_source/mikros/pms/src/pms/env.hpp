@@ -28,6 +28,7 @@ struct NumberSetting {
 
 inline constexpr const char *kBackend = "MIKROS_PMS_BACKEND";
 inline constexpr const char *kBackendDefault = "fake";
+inline constexpr const char *kBackendShotGrid = "shotgrid";
 inline constexpr const char *kCacheTtlSeconds = "MIKROS_PMS_CACHE_TTL_SECONDS";
 inline constexpr std::uint64_t kCacheTtlSecondsDefault = 300;
 inline constexpr const char *kCacheBytes = "MIKROS_PMS_CACHE_BYTES";
@@ -41,6 +42,12 @@ inline constexpr const char *kShotGridMapping = "SHOTGRID_MAPPING";
  * @return `shotgrid` when set, otherwise `fake`.
  */
 TextSetting backend();
+
+/**
+ * @brief True when finds go to ShotGrid and need a signed-in user.
+ * @return True when `MIKROS_PMS_BACKEND` is `shotgrid`.
+ */
+bool usesShotGrid();
 
 /**
  * @brief Lifetime of one cached page, in seconds.

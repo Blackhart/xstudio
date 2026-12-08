@@ -6,7 +6,8 @@ import QtQuick.Layouts
 import xStudio 1.0
 
 // The list, its scroll, its placeholder and its footer. The row comes from the screen.
-// With infiniteScroll, loadMoreRequested fires near the bottom (and when the view is not full).
+// With infiniteScroll, loadMoreRequested fires when the viewport reaches the last 15 rows,
+// including when every row already fits.
 ColumnLayout {
     id: column
 
@@ -243,10 +244,12 @@ ColumnLayout {
             function maybeRequestMore() {
                 if (!column.infiniteScroll || column.count === 0 || holdPending)
                     return
-                const scrollable = contentHeight - height
-                const nearEnd = scrollable <= 0
-                        || (contentY / scrollable >= 0.70) ///< About 70% down the list.
-                if (nearEnd)
+                // Clamp to the last pixel of content so a short list still hits its last row.
+                const probeY = Math.min(contentY + height - 1, Math.max(0, contentHeight - 1))
+                let lastVisible = indexAt(width / 2, probeY) ///< Center stays inside an indented playlist version.
+                if (lastVisible < 0)
+                    lastVisible = indexAt(width / 2, Math.max(0, probeY - spacing - 1)) ///< The point landed in the row gap.
+                if (lastVisible >= 0 && lastVisible >= column.count - 15) ///< Next page when the viewport reaches the last 15 rows.
                     column.loadMoreRequested()
             }
 

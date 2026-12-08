@@ -254,12 +254,6 @@ std::string formatPage(const char *source, const std::string &entity, const Page
 }
 
 /**
- * @brief True when the process asked for the ShotGrid backend.
- * @return True when `MIKROS_PMS_BACKEND` is `shotgrid`.
- */
-bool useShotGrid() { return backend().value == "shotgrid"; }
-
-/**
  * @brief ShotGrid site values read from the environment.
  */
 struct ShotGridEnv {
@@ -401,7 +395,7 @@ class SharedPms {
   private:
     SharedPms()
         : backend_(buildBackend()),
-          cache_(*backend_, buildCacheOptions(useShotGrid() ? "shotgrid" : "fake")),
+          cache_(*backend_, buildCacheOptions(usesShotGrid() ? kBackendShotGrid : kBackendDefault)),
           session_(loadMappedSchema(), cache_) {
         liveShared() = this; ///< Later sink updates reach this backend.
     }
@@ -413,7 +407,7 @@ class SharedPms {
      *     env is incomplete.
      */
     static std::unique_ptr<Backend> buildBackend() {
-        if (useShotGrid()) {
+        if (usesShotGrid()) {
             const ShotGridEnv env = readShotGridEnv();
             logShotGridSite(env);
             ShotGridSite site;

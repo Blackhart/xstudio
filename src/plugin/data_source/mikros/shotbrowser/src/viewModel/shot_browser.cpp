@@ -14,6 +14,7 @@
 
 #include "model/log.hpp"
 
+#include "pms/env.hpp"
 #include "pms/shared_session.hpp"
 
 #include "xstudio/atoms.hpp"
@@ -125,6 +126,10 @@ ShotBrowser::ShotBrowser(plugin::StandardPlugin &panel) : QObject(nullptr), pane
     initQmlAttributes(panel);
     initScreens();
     initSignals(); ///< Before the first clear, so an empty project still reloads the screens.
+    if (!pms::usesShotGrid()) {
+        loadProjects(); ///< Fake pages do not wait for a ShotGrid user.
+        return;
+    }
     const std::uint64_t identityAtSubscribe = pms::identityGeneration();
     watchShotGridIdentity(); ///< A sign-in that finishes after this reloads the catalogs.
     if (pms::identity().user) {

@@ -66,6 +66,8 @@ NumberSetting numberSetting(const char *name, std::uint64_t fallback) {
 
 TextSetting backend() { return textSetting(kBackend, kBackendDefault); }
 
+bool usesShotGrid() { return backend().value == kBackendShotGrid; }
+
 NumberSetting cacheTtlSeconds() { return numberSetting(kCacheTtlSeconds, kCacheTtlSecondsDefault); }
 
 NumberSetting cacheMaxBytes() { return numberSetting(kCacheBytes, kCacheBytesDefault); }

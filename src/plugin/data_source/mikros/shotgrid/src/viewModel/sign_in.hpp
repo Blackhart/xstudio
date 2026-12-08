@@ -35,7 +35,12 @@ class SignIn {
     /** @brief Installs the sink that stores each rotated refresh token. */
     void watchRefreshToken();
 
-    /** @brief Resumes a saved human session without opening the Autodesk page. */
+    /**
+     * @brief Resumes a saved human session without opening the Autodesk page.
+     *
+     * Does nothing when the backend is not ShotGrid, so a fake launch does not
+     * call ShotGrid or drop a saved token.
+     */
     void restore();
 
     /** @brief Opens the Autodesk page on the Qt thread. */

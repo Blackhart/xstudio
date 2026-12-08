@@ -40,7 +40,8 @@ class ShotBrowser : public QObject {
      * @brief Publishes the tabs, creates the screens, and connects their signals.
      *
      * Preferences are stored before the tab attributes exist, so startup does not emit.
-     * The project list loads after the screen signals are connected.
+     * The project list loads after the screen signals are connected. ShotGrid waits
+     * for a signed-in user. Any other backend loads at once.
      * @param panel Panel actor. Attributes are created on it, and each screen receives it.
      */
     explicit ShotBrowser(plugin::StandardPlugin &panel);

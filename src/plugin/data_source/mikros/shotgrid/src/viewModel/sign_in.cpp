@@ -99,6 +99,9 @@ void SignIn::watchRefreshToken() {
 }
 
 void SignIn::restore() {
+    if (!pms::usesShotGrid()) {
+        return; ///< Fake data does not resume a ShotGrid session.
+    }
     const std::string refresh = store_.readRefresh(panel_);
     const std::string session = store_.readSession(panel_);
     sessionId_ = session;
