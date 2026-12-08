@@ -1312,31 +1312,31 @@ void openPlaylist(
     if (playlistId == 0) {
         return;
     }
-    retrievePlaylistMedia(
+    createPlaylist(
         panel,
-        playlistId,
-        projectId,
-        [&panel, playlistId, playlistName](std::vector<ReadyPlaylistMedia> ready) {
-            createPlaylist(
+        playlistName,
+        [&panel, playlistId, projectId](utility::UuidActor playlist, std::string resolvedName) {
+            retrievePlaylistMedia(
                 panel,
-                playlistName,
-                [&panel, playlistId, ready = std::move(ready)](
-                    utility::UuidActor playlist, std::string resolvedName) {
-                    addResolvedPlaylistMedia(panel, playlist, ready);
+                playlistId,
+                projectId,
+                [&panel, playlistId, playlist, resolvedName](
+                    std::vector<ReadyPlaylistMedia> ready) {
+                    addResolvedPlaylistMedia(panel, playlist, ready); ///< One add after paths resolve.
                     log::info(
                         "open_playlist playlist=" + resolvedName + "|" +
                         std::to_string(playlistId) + " count=" + std::to_string(ready.size()));
                 },
                 [playlistId](const caf::error &err) {
                     log::error(
-                        "open_playlist create_playlist playlistId=" +
+                        "open_playlist retrieve playlistId=" +
                         std::to_string(playlistId) + " " + caf::to_string(err));
                 });
         },
         [playlistId](const caf::error &err) {
             log::error(
-                "open_playlist retrieve playlistId=" + std::to_string(playlistId) + " " +
-                caf::to_string(err));
+                "open_playlist create_playlist playlistId=" +
+                std::to_string(playlistId) + " " + caf::to_string(err));
         });
 }
 
