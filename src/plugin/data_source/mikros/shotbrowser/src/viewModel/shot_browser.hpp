@@ -107,6 +107,22 @@ class ShotBrowser : public QObject {
     void loadProjects();
 
     /**
+     * @brief Reloads every catalog after the ShotGrid identity changes.
+     *
+     * The project that was selected is selected again when it is still in the
+     * new list. None stays None.
+     */
+    void reloadCatalogs();
+
+    /**
+     * @brief Reloads the catalogs when a user is signed in, or clears them otherwise.
+     */
+    void applyShotGridIdentity();
+
+    /** @brief Reloads the catalogs when a sign-in finishes after the listener is attached. */
+    void watchShotGridIdentity();
+
+    /**
      * @brief Stores the left tab written by the QML and emits when it changed.
      */
     void setBrowserMode();

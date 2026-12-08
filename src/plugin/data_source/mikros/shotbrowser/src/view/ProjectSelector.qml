@@ -85,6 +85,12 @@ Item {
     }
 
     XsAttributeValue {
+        id: projectsPlaceholder
+        attributeTitle: "ProjectsPlaceholder"
+        model: attributes
+    }
+
+    XsAttributeValue {
         id: selected
         attributeTitle: "SelectedProject"
         model: attributes
@@ -134,7 +140,7 @@ Item {
             XsText {
                 anchors.fill: parent
                 visible: selector.waitingForProjects
-                text: "Loading…"
+                text: projectsPlaceholder.value ? projectsPlaceholder.value : "Non connecté"
                 color: XsStyleSheet.hintColor
                 font.pixelSize: XsStyleSheet.fontSize * 1.2
                 font.weight: Font.Medium

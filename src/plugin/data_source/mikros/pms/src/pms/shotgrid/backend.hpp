@@ -7,6 +7,7 @@
 
 #include "pms/backend.hpp"
 #include "pms/shotgrid/field_schema.hpp"
+#include "pms/shotgrid/identity.hpp"
 #include "pms/shotgrid/mapping.hpp"
 
 #include <cpp-httplib/httplib.h>
@@ -15,50 +16,20 @@
 #include <chrono>
 #include <cstdint>
 #include <functional>
+#include <mutex>
 #include <optional>
 #include <string>
-#include <variant>
 #include <vector>
 
 namespace pms {
 
 /**
- * @brief Script credentials (OAuth client_credentials grant).
+ * @brief Site URL for ShotGridBackend.
  *
- * ShotGrid "script name" → client_id, "script key" → client_secret.
- */
-struct ShotGridScriptAuth {
-    std::string script_name; ///< OAuth client_id / script name.
-    std::string script_key;  ///< OAuth client_secret / application key.
-};
-
-/**
- * @brief User credentials (OAuth password grant).
- *
- * The documented password body is username, password, and grant_type.
- * Prefer script auth for a desktop plugin service account.
- */
-struct ShotGridUserAuth {
-    std::string username; ///< ShotGrid login.
-    std::string password; ///< ShotGrid password.
-    std::string client_id;     ///< Unused. The password grant does not send a client id.
-    std::string client_secret; ///< Unused. The password grant does not send a client secret.
-};
-
-/**
- * @brief How ShotGridBackend authenticates.
- *
- * Script is the default for this plugin. User auth is available when the site
- * allows the password grant; the backend still talks HTTP sync, no CAF.
- */
-using ShotGridAuth = std::variant<ShotGridScriptAuth, ShotGridUserAuth>;
-
-/**
- * @brief Site URL and credentials for ShotGridBackend.
+ * The human session is the only credential. It is stored after sign-in, not here.
  */
 struct ShotGridSite {
     std::string base_url; ///< Origin only, e.g. `https://studio.shotgunstudio.com`.
-    ShotGridAuth auth;    ///< Script or user credentials.
 };
 
 /**
@@ -79,7 +50,7 @@ class ShotGridBackend : public Backend {
   public:
     /**
      * @brief Builds a backend bound to a site and a mapping file.
-     * @param site Base URL and credentials.
+     * @param site Base URL.
      * @param mapping_path Path to the ShotGrid mapping YAML. The DAL passes `SHOTGRID_MAPPING`.
      * @throw Error When the mapping file cannot be loaded.
      */
@@ -87,7 +58,7 @@ class ShotGridBackend : public Backend {
 
     /**
      * @brief Builds a backend with an already loaded mapping (tests).
-     * @param site Base URL and credentials.
+     * @param site Base URL.
      * @param mapping Domain ↔ ShotGrid map.
      */
     ShotGridBackend(ShotGridSite site, ShotGridMapping mapping);
@@ -95,7 +66,7 @@ class ShotGridBackend : public Backend {
     /** @brief Returns the mapping loaded at construction. */
     const ShotGridMapping &getMapping() const { return mapping_; }
 
-    /** @brief Returns the site URL and credentials passed at construction. */
+    /** @brief Returns the site URL passed at construction. */
     const ShotGridSite &getSite() const { return site_; }
 
     /**
@@ -109,6 +80,42 @@ class ShotGridBackend : public Backend {
      * @param authLog Sink. Empty disables it. The text has no token or secret.
      */
     void setAuthLog(std::function<void(const std::string &)> authLog);
+
+    /**
+     * @brief Receives each new user refresh token.
+     *
+     * ShotGrid refresh tokens are single-use. The sink must store the new value
+     * and must not call back into this backend.
+     * @param sink Consumer. Empty disables it. The argument is the refresh token.
+     */
+    void setCredentialSink(std::function<void(const std::string &)> sink);
+
+    /**
+     * @brief Starts the human session from the browser cookie, after the token succeeds.
+     * @param sessionToken `_session_id` cookie from `/auth/landing`.
+     * @return The human identity, including the new refresh token.
+     * @throw Error When the token request fails. The previous session is left as it was.
+     */
+    ShotGridIdentity signInWithSessionToken(const std::string &sessionToken);
+
+    /**
+     * @brief Starts the human session from a stored refresh token, after it succeeds.
+     * @param refreshToken Refresh token from a previous user sign-in.
+     * @return The human identity. `session_id` stays whatever was already stored.
+     * @throw Error When the refresh grant fails. The previous session is left as it was.
+     */
+    ShotGridIdentity signInWithRefreshToken(const std::string &refreshToken);
+
+    /**
+     * @brief Drops the human session. The next request has no token.
+     */
+    void signOut();
+
+    /**
+     * @brief Returns who the next request will authenticate as.
+     * @return An empty identity when nobody is signed in, or the human session when `user` is true.
+     */
+    ShotGridIdentity identity() const;
 
     /**
      * @brief Runs a validated find against ShotGrid.
@@ -154,11 +161,20 @@ class ShotGridBackend : public Backend {
     /**
      * @brief Builds the token request body from the refresh token or the site credentials.
      * @return Form fields for `/auth/access_token`.
+     * @throw Error When a human session has no refresh token left.
      */
     httplib::Params buildAuthParams() const;
 
     /**
-     * @brief Posts the token request.
+     * @brief Posts one token request. Does not read or write the stored tokens.
+     * @param params Form fields for `/auth/access_token`.
+     * @return HTTP result. The caller stores the token.
+     * @throw Error When the connection fails before an HTTP status.
+     */
+    httplib::Result postAuth(const httplib::Params &params);
+
+    /**
+     * @brief Posts the token request built from the current session.
      * @return HTTP result. The caller stores the token.
      * @throw Error When the connection fails before an HTTP status.
      */
@@ -173,6 +189,29 @@ class ShotGridBackend : public Backend {
 
     /** @brief Drops the stored tokens so the next connect asks for a new one. */
     void forgetTokens();
+
+    /**
+     * @brief Copies the current identity. The caller holds `mutex_`.
+     * @return Script, or the human session.
+     */
+    ShotGridIdentity copyIdentity() const;
+
+    /**
+     * @brief Reads HumanUser `id` 0, which ShotGrid treats as the signed-in user.
+     * @return `login`, or `name` when login is empty. Empty when the read fails.
+     */
+    std::string readSignedInLabel() const;
+
+    /**
+     * @brief Logs one issued token without the secret.
+     * @param expiresIn Seconds until the access token expires.
+     */
+    void logAuth(int expiresIn) const;
+
+    /**
+     * @brief Passes a new user refresh token to the sink. The caller holds `mutex_`.
+     */
+    void notifyCredentialSink() const;
 
     /**
      * @brief Builds the search body. An empty array when the find has no criterion.
@@ -343,8 +382,13 @@ class ShotGridBackend : public Backend {
     ShotGridSite site_;
     ShotGridMapping mapping_;
     ShotGridFieldSchemaCache fieldSchemas_; ///< Lazy schema of ShotGrid fields, keyed by type and name.
-    std::function<void(const std::string &)> searchLog_; ///< Search path and body. Empty when off.
-    std::function<void(const std::string &)> authLog_;   ///< Auth result line. Empty when off.
+    std::function<void(const std::string &)> searchLog_;     ///< Search path and body. Empty when off.
+    std::function<void(const std::string &)> authLog_;       ///< Auth result line. Empty when off.
+    std::function<void(const std::string &)> credentialSink_; ///< New user refresh token. Empty when off.
+    mutable std::mutex mutex_; ///< Token fields. find and sign-in take it for the whole call.
+    bool user_mode_ = false;   ///< True while a human session is active.
+    std::string session_id_;   ///< Browser `_session_id` while `user_mode_` is true.
+    std::string label_;        ///< HumanUser login or name. Empty when nobody is signed in.
     std::optional<std::string> access_token_;
     std::optional<std::string> refresh_token_;
     std::chrono::steady_clock::time_point token_expires_{};

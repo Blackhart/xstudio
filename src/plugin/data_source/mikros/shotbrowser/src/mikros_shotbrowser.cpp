@@ -73,18 +73,6 @@ std::string numberSettingField(const char *name, const constants::NumberSetting 
 }
 
 /**
- * @brief Formats the ShotGrid script key without printing the secret.
- * @return `SHOTGRID_CLIENT_SECRET=unset`, or the redacted key marked `set`.
- */
-std::string secretSettingField() {
-    const pms::TextSetting secret = pms::shotGridClientSecret();
-    if (!secret.set) {
-        return std::string(pms::kShotGridClientSecret) + "=unset";
-    }
-    return std::string(pms::kShotGridClientSecret) + "=" + pms::keyHint(secret.value) + " (set)";
-}
-
-/**
  * @brief Logs every Shot Browser setting and whether it came from the environment.
  */
 void logSettings() {
@@ -95,9 +83,7 @@ void logSettings() {
         numberSettingField(constants::kPageSize, constants::pageSize()) + " " +
         textSettingField(pms::kSchemaPath, pms::schemaPath()) + " " +
         textSettingField(pms::kShotGridUrl, pms::shotGridUrl()) + " " +
-        textSettingField(pms::kShotGridClientId, pms::shotGridClientId()) + " " +
-        textSettingField(pms::kShotGridMapping, pms::shotGridMapping()) + " " +
-        secretSettingField());
+        textSettingField(pms::kShotGridMapping, pms::shotGridMapping()));
 }
 
 /**

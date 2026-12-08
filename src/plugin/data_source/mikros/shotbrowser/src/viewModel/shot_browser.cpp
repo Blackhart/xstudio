@@ -14,7 +14,13 @@
 
 #include "model/log.hpp"
 
+#include "pms/shared_session.hpp"
+
+#include "xstudio/atoms.hpp"
 #include "xstudio/global_store/global_store.hpp"
+
+#include <caf/actor_cast.hpp>
+#include <caf/send.hpp>
 
 #include <QObject>
 
@@ -119,7 +125,14 @@ ShotBrowser::ShotBrowser(plugin::StandardPlugin &panel) : QObject(nullptr), pane
     initQmlAttributes(panel);
     initScreens();
     initSignals(); ///< Before the first clear, so an empty project still reloads the screens.
-    loadProjects();
+    const std::uint64_t identityAtSubscribe = pms::identityGeneration();
+    watchShotGridIdentity(); ///< A sign-in that finishes after this reloads the catalogs.
+    if (pms::identity().user) {
+        loadProjects(); ///< A session resumed before this panel already has a token.
+    }
+    if (pms::identityGeneration() != identityAtSubscribe) {
+        applyShotGridIdentity(); ///< The sign-in landed between the subscribe and the first check.
+    }
 }
 
 ShotBrowser::~ShotBrowser() = default;
@@ -157,6 +170,31 @@ void ShotBrowser::loadProjects() {
     if (project_selector_) {
         project_selector_->loadProjectsAsync(); ///< First catalog, before the panel asks.
     }
+}
+
+void ShotBrowser::applyShotGridIdentity() {
+    if (pms::identity().user) {
+        reloadCatalogs(); ///< The signed-in pages replace whatever was on screen.
+        return;
+    }
+    if (project_selector_) {
+        project_selector_->clearProjects(); ///< Nobody is signed in. The other lists follow None.
+    }
+}
+
+void ShotBrowser::reloadCatalogs() {
+    if (!project_selector_) {
+        return;
+    }
+    project_selector_->reloadKeepingSelection(); ///< The other lists follow onProjectSelected.
+}
+
+void ShotBrowser::watchShotGridIdentity() {
+    const caf::actor actor =
+        caf::actor_cast<caf::actor>(static_cast<caf::event_based_actor *>(&panel_));
+    pms::addIdentityListener([actor](pms::ShotGridIdentityChange) {
+        anon_mail(utility::event_atom_v, std::string("shotgrid-identity")).send(actor);
+    });
 }
 
 // ---------------------------------------------------------------------------
@@ -380,7 +418,14 @@ caf::message_handler ShotBrowser::message_handler_extensions() {
     if (playlist_tree_) {
         playlists = playlist_tree_->message_handler_extensions();
     }
-    return projects.or_else(shotTree).or_else(assets).or_else(versions).or_else(playlists);
+    caf::message_handler identity{
+        [=](utility::event_atom, const std::string &name) {
+            if (name == "shotgrid-identity") {
+                applyShotGridIdentity(); ///< A sign-out must not start a find with no token.
+            }
+        }};
+    return identity.or_else(projects).or_else(shotTree).or_else(assets).or_else(versions).or_else(
+        playlists);
 }
 
 } // namespace xstudio::mikros_shotbrowser

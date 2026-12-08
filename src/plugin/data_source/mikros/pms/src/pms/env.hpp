@@ -34,8 +34,6 @@ inline constexpr const char *kCacheBytes = "MIKROS_PMS_CACHE_BYTES";
 inline constexpr std::uint64_t kCacheBytesDefault = 64 * 1024 * 1024;
 inline constexpr const char *kSchemaPath = "PMS_SCHEMA_PATH";
 inline constexpr const char *kShotGridUrl = "SHOTGRID_URL";
-inline constexpr const char *kShotGridClientId = "SHOTGRID_CLIENT_ID";
-inline constexpr const char *kShotGridClientSecret = "SHOTGRID_CLIENT_SECRET";
 inline constexpr const char *kShotGridMapping = "SHOTGRID_MAPPING";
 
 /**
@@ -71,28 +69,9 @@ TextSetting schemaPath();
 TextSetting shotGridUrl();
 
 /**
- * @brief ShotGrid script name. No default.
- * @return The environment value, or empty with `set` false.
- */
-TextSetting shotGridClientId();
-
-/**
- * @brief ShotGrid script key. No default. The value is the real key.
- * @return The environment value, or empty with `set` false.
- */
-TextSetting shotGridClientSecret();
-
-/**
  * @brief Path of the studio ShotGrid mapping. No default.
  * @return The environment value, or empty with `set` false.
  */
 TextSetting shotGridMapping();
-
-/**
- * @brief Shows enough of a script key to recognise it, never the whole secret.
- * @param key `SHOTGRID_CLIENT_SECRET`.
- * @return `abcd...wxyz length=N`, or only the length when the key is short.
- */
-std::string keyHint(const std::string &key);
 
 } // namespace pms

@@ -17,6 +17,7 @@ using namespace xstudio;
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
 #include <vector>
@@ -64,8 +65,17 @@ class ProjectSelector : public QObject {
      * @brief Empties the project list and selects None.
      *
      * The empty list is sent to the combo. None is sent on the selected-id attribute.
+     * The placeholder becomes `Non connecté`.
      */
     void clearProjects();
+
+    /**
+     * @brief Clears the list, reloads it, and selects the previous project when it returns.
+     *
+     * Used after the ShotGrid account changes. A project the new account cannot
+     * see stays None.
+     */
+    void reloadKeepingSelection();
 
     /**
      * @brief Handles a `project` page and declines every other catalog.
@@ -136,6 +146,12 @@ class ProjectSelector : public QObject {
     std::string nameOf(std::int64_t projectId) const;
 
     /**
+     * @brief Selects the project remembered by `reloadKeepingSelection` when this page has it.
+     * @param pageRows Rows of the page just applied. A short page is the last page.
+     */
+    void restoreRememberedProject(const std::vector<poco::Project> &pageRows);
+
+    /**
      * @brief Replaces or extends `projects_` with one page, then publishes it.
      *
      * The catalog is sorted by name before it is sent to the combo.
@@ -190,14 +206,22 @@ class ProjectSelector : public QObject {
      */
     void publishFilterOptions();
 
+    /**
+     * @brief Writes the text shown while the combo has no project rows.
+     * @param text `Non connecté` or `Loading…`.
+     */
+    void showProjectsPlaceholder(const std::string &text);
+
     plugin::StandardPlugin &panel_; ///< Panel actor. Attributes and loads go through it.
     std::vector<poco::Project> projects_; ///< Pages received for this combo.
+    std::optional<std::int64_t> remembered_project_id_; ///< Project to reselect after an identity reload.
     std::set<std::string> shown_statuses_; ///< Checked statuses. Empty shows every status.
     std::set<std::string> shown_types_;    ///< Checked types. Empty shows every type.
     RequestGeneration project_request_id_ =
         std::make_shared<std::atomic<std::uint64_t>>(0); ///< Drops stale project fetches and pages.
     std::function<void(std::uint64_t, bool, const utility::JsonStore &)> page_; ///< Applies one page on the panel actor.
     module::JsonAttribute *catalog_ = nullptr; ///< `{id, name}` rows the combo displays.
+    module::StringAttribute *projects_placeholder_ = nullptr; ///< `Non connecté` or `Loading…`.
     module::StringAttribute *selected_ = nullptr; ///< Id the combo wrote, as text. `-1` is None.
     module::JsonAttribute *status_options_ = nullptr; ///< Distinct statuses the menu lists.
     module::JsonAttribute *type_options_ = nullptr;   ///< Distinct types the menu lists.

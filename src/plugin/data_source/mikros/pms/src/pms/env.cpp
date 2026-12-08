@@ -74,18 +74,6 @@ TextSetting schemaPath() { return textSetting(kSchemaPath, {}); }
 
 TextSetting shotGridUrl() { return textSetting(kShotGridUrl, {}); }
 
-TextSetting shotGridClientId() { return textSetting(kShotGridClientId, {}); }
-
-TextSetting shotGridClientSecret() { return textSetting(kShotGridClientSecret, {}); }
-
 TextSetting shotGridMapping() { return textSetting(kShotGridMapping, {}); }
-
-std::string keyHint(const std::string &key) {
-    const std::string length = "length=" + std::to_string(key.size());
-    if (key.size() <= 8) {
-        return length;
-    }
-    return key.substr(0, 4) + "..." + key.substr(key.size() - 4) + " " + length;
-}
 
 } // namespace pms

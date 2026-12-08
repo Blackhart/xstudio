@@ -14,7 +14,8 @@ QT_ROOT="${DEVENV_CACHE}/qt"
 QT_GCC="${QT_ROOT}/${QT_VERSION}/gcc_64"
 QT6_DIR="${QT_GCC}/lib/cmake/Qt6"
 
-if [ -d "${QT6_DIR}" ]; then
+WEBENGINE_CMAKE="${QT_GCC}/lib/cmake/Qt6WebEngineWidgets/Qt6WebEngineWidgetsConfig.cmake"
+if [ -d "${QT6_DIR}" ] && [ -f "${WEBENGINE_CMAKE}" ]; then
   echo "==> Qt already present at ${QT_GCC}"
   exit 0
 fi
@@ -27,10 +28,10 @@ python3 -m venv "${AQT_VENV}"
 source "${AQT_VENV}/bin/activate"
 python3 -m pip install --quiet "aqtinstall==${AQTINSTALL_VERSION}"
 
-echo "==> Installing Qt ${QT_VERSION} (gcc_64 + qtimageformats + qtpdf) into ${QT_ROOT}"
+echo "==> Installing Qt ${QT_VERSION} (gcc_64 + qtimageformats + qtpdf + qtwebengine) into ${QT_ROOT}"
 mkdir -p "${QT_ROOT}"
 python3 -m aqt install-qt linux desktop "${QT_VERSION}" gcc_64 \
-  --modules qtimageformats qtpdf \
+  --modules qtimageformats qtpdf qtwebchannel qtpositioning qtwebengine \
   --outputdir "${QT_ROOT}"
 deactivate
 

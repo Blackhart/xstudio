@@ -20,8 +20,10 @@
 #endif
 
 #include <chrono>
+#include <cstdint>
 #include <iomanip>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <sstream>
 #include <string>
@@ -38,6 +40,51 @@ namespace {
 std::function<void(std::string_view)> &infoSink() {
     static std::function<void(std::string_view)> sink;
     return sink;
+}
+
+/**
+ * @brief Refresh-token sink installed on the ShotGrid backend when it exists.
+ * @return Mutable sink. Empty until `setCredentialSink`.
+ */
+std::function<void(const std::string &)> &credentialSink() {
+    static std::function<void(const std::string &)> sink;
+    return sink;
+}
+
+/**
+ * @brief Listeners told when a human session starts or ends.
+ */
+struct IdentityHub {
+    std::mutex mutex; ///< Listeners and the generation counter.
+    std::vector<std::function<void(ShotGridIdentityChange)>> listeners; ///< Copied before each call.
+    std::uint64_t generation = 0; ///< Increments on each SignedIn or SignedOut.
+};
+
+/**
+ * @brief Process-wide identity listeners.
+ * @return The single hub.
+ */
+IdentityHub &identityHub() {
+    static IdentityHub hub;
+    return hub;
+}
+
+/**
+ * @brief Calls every identity listener outside the hub mutex.
+ * @param change SignedIn or SignedOut.
+ */
+void notifyIdentity(ShotGridIdentityChange change) {
+    std::vector<std::function<void(ShotGridIdentityChange)>> listeners;
+    {
+        std::lock_guard<std::mutex> lock(identityHub().mutex);
+        ++identityHub().generation;
+        listeners = identityHub().listeners;
+    }
+    for (const std::function<void(ShotGridIdentityChange)> &listener : listeners) {
+        if (listener) {
+            listener(change); ///< The listener posts to its actor. It must not re-enter here.
+        }
+    }
 }
 
 /**
@@ -217,37 +264,30 @@ bool useShotGrid() { return backend().value == "shotgrid"; }
  */
 struct ShotGridEnv {
     std::string url;         ///< `SHOTGRID_URL`.
-    std::string scriptName;  ///< `SHOTGRID_CLIENT_ID`.
-    std::string scriptKey;   ///< `SHOTGRID_CLIENT_SECRET`.
     std::string mappingPath; ///< `SHOTGRID_MAPPING`.
 };
 
 /**
- * @brief Reads the four ShotGrid environment variables.
- * @return Site URL, script credentials, and mapping path.
+ * @brief Reads the ShotGrid site URL and mapping path.
+ * @return Site URL and mapping path.
  * @throw Error When one of them is missing or empty.
  */
 ShotGridEnv readShotGridEnv() {
     const TextSetting url = shotGridUrl();
-    const TextSetting script = shotGridClientId();
-    const TextSetting key = shotGridClientSecret();
     const TextSetting mapping = shotGridMapping();
-    if (!url.set || !script.set || !key.set || !mapping.set) {
-        throw Error(
-            "shotgrid: set SHOTGRID_URL, SHOTGRID_CLIENT_ID, "
-            "SHOTGRID_CLIENT_SECRET, SHOTGRID_MAPPING");
+    if (!url.set || !mapping.set) {
+        throw Error("shotgrid: set SHOTGRID_URL, SHOTGRID_MAPPING");
     }
-    return ShotGridEnv{url.value, script.value, key.value, mapping.value};
+    return ShotGridEnv{url.value, mapping.value};
 }
 
 /**
- * @brief Logs the site URL, script name, redacted key, and mapping path.
+ * @brief Logs the site URL and mapping path.
  * @param env Values from `readShotGridEnv`.
  */
 void logShotGridSite(const ShotGridEnv &env) {
     emitInfo(
-        "shotgrid site url=\"" + escapeQuoted(env.url) + "\" script=\"" +
-        escapeQuoted(env.scriptName) + "\" key=" + keyHint(env.scriptKey) + " mapping=\"" +
+        "shotgrid site url=\"" + escapeQuoted(env.url) + "\" mapping=\"" +
         escapeQuoted(env.mappingPath) + "\"");
 }
 
@@ -321,6 +361,17 @@ Schema loadMappedSchema() {
  * Owns the concrete backend through `unique_ptr` so construction order stays
  * simple with or without FakeBackend.
  */
+class SharedPms;
+
+/**
+ * @brief The constructed session, or null before the first `sharedSession()`.
+ * @return Mutable pointer.
+ */
+SharedPms *&liveShared() {
+    static SharedPms *live = nullptr;
+    return live;
+}
+
 class SharedPms {
   public:
     /**
@@ -338,11 +389,22 @@ class SharedPms {
      */
     Session &getSession() { return session_; }
 
+    /**
+     * @brief Returns the ShotGrid backend when that mode is active.
+     * @return Null for the fake backend.
+     */
+    ShotGridBackend *shotGrid() { return dynamic_cast<ShotGridBackend *>(backend_.get()); }
+
+    /** @brief Drops cached pages so the next find uses the new identity. */
+    void clearCache() { cache_.clear(); }
+
   private:
     SharedPms()
         : backend_(buildBackend()),
           cache_(*backend_, buildCacheOptions(useShotGrid() ? "shotgrid" : "fake")),
-          session_(loadMappedSchema(), cache_) {}
+          session_(loadMappedSchema(), cache_) {
+        liveShared() = this; ///< Later sink updates reach this backend.
+    }
 
     /**
      * @brief Builds the selected concrete backend.
@@ -356,11 +418,11 @@ class SharedPms {
             logShotGridSite(env);
             ShotGridSite site;
             site.base_url = env.url;
-            site.auth = ShotGridScriptAuth{env.scriptName, env.scriptKey};
             auto sg = std::make_unique<ShotGridBackend>(std::move(site), env.mappingPath);
             sg->setSearchLog(
                 [](const std::string &payload) { emitInfo("shotgrid payload " + payload); });
             sg->setAuthLog([](const std::string &line) { emitInfo("shotgrid " + line); });
+            sg->setCredentialSink(credentialSink()); ///< A sink set before launch still applies.
             return sg;
         }
 #if defined(PMS_HAS_FAKE) && PMS_HAS_FAKE
@@ -375,9 +437,85 @@ class SharedPms {
     Session session_;                  ///< Schema plus the cache.
 };
 
+/**
+ * @brief Returns the ShotGrid backend or throws when the process is on fake.
+ * @return The live ShotGrid backend.
+ * @throw Error When `MIKROS_PMS_BACKEND` is not `shotgrid`.
+ */
+ShotGridBackend &requireShotGrid() {
+    ShotGridBackend *shotGrid = SharedPms::getInstance().shotGrid();
+    if (!shotGrid) {
+        throw Error("shotgrid: user sign-in is not available");
+    }
+    return *shotGrid;
+}
+
 } // namespace
 
 void setSharedInfoLog(std::function<void(std::string_view)> log) { infoSink() = std::move(log); }
+
+void setCredentialSink(std::function<void(const std::string &)> sink) {
+    credentialSink() = std::move(sink);
+    if (!liveShared()) {
+        return; ///< `buildBackend` copies the sink when the session is created.
+    }
+    if (ShotGridBackend *shotGrid = liveShared()->shotGrid()) {
+        shotGrid->setCredentialSink(credentialSink());
+    }
+}
+
+void addIdentityListener(std::function<void(ShotGridIdentityChange)> listener) {
+    std::lock_guard<std::mutex> lock(identityHub().mutex);
+    identityHub().listeners.push_back(std::move(listener));
+}
+
+std::uint64_t identityGeneration() {
+    std::lock_guard<std::mutex> lock(identityHub().mutex);
+    return identityHub().generation;
+}
+
+ShotGridIdentity signInWithSessionToken(const std::string &sessionToken) {
+    SharedPms &shared = SharedPms::getInstance();
+    ShotGridIdentity id = requireShotGrid().signInWithSessionToken(sessionToken);
+    shared.clearCache(); ///< A previous user's pages must not be served as this one.
+    notifyIdentity(ShotGridIdentityChange::SignedIn);
+    return id;
+}
+
+ShotGridIdentity signInWithRefreshToken(const std::string &refreshToken) {
+    SharedPms &shared = SharedPms::getInstance();
+    ShotGridBackend &shotGrid = requireShotGrid();
+    const bool wasUser = shotGrid.identity().user;
+    ShotGridIdentity id = shotGrid.signInWithRefreshToken(refreshToken);
+    if (!wasUser) {
+        shared.clearCache(); ///< The first user page must not reuse a previous cache.
+        notifyIdentity(ShotGridIdentityChange::SignedIn);
+    }
+    return id;
+}
+
+void signOut() {
+    SharedPms &shared = SharedPms::getInstance();
+    ShotGridBackend &shotGrid = requireShotGrid();
+    const bool wasUser = shotGrid.identity().user;
+    shotGrid.signOut();
+    if (!wasUser) {
+        return; ///< Nobody was signed in.
+    }
+    shared.clearCache();
+    notifyIdentity(ShotGridIdentityChange::SignedOut);
+}
+
+ShotGridIdentity identity() {
+    if (!liveShared()) {
+        return {}; ///< No session yet: nobody is signed in.
+    }
+    ShotGridBackend *shotGrid = liveShared()->shotGrid();
+    if (!shotGrid) {
+        return {};
+    }
+    return shotGrid->identity();
+}
 
 Session &sharedSession() { return SharedPms::getInstance().getSession(); }
 

@@ -6,6 +6,8 @@
 
 #include "viewModel/project_selector.hpp"
 
+#include "model/constants.hpp"
+
 #include <caf/const_typed_message_view.hpp>
 #include <caf/detail/behavior_impl.hpp>
 #include <caf/make_counted.hpp>
@@ -183,6 +185,9 @@ ProjectSelector::ProjectSelector(plugin::StandardPlugin &panel)
 void ProjectSelector::initQmlAttributes(plugin::StandardPlugin &panel) {
     catalog_ = panel.add_json_attribute("Projects", "Projects", nlohmann::json::array());
     catalog_->expose_in_ui_attrs_group("mikros_shotbrowser_attributes");
+    projects_placeholder_ =
+        panel.add_string_attribute("ProjectsPlaceholder", "ProjectsPlaceholder", "Non connecté");
+    projects_placeholder_->expose_in_ui_attrs_group("mikros_shotbrowser_attributes");
     selected_ = panel.add_string_attribute("SelectedProject", "SelectedProject", "-1");
     selected_->expose_in_ui_attrs_group("mikros_shotbrowser_attributes");
     status_options_ = panel.add_json_attribute(
@@ -300,6 +305,7 @@ void ProjectSelector::loadProjectsAsync() {
     if (!projects_.empty()) {
         return; ///< The combo already has the project list.
     }
+    showProjectsPlaceholder("Loading…"); ///< The combo keeps this until the first page arrives.
     // First project catalog of this panel session.
     trace::info("ui open shot browser");
     const std::uint64_t requestId = ++(*project_request_id_); ///< Drop pages from the previous project load.
@@ -320,8 +326,36 @@ void ProjectSelector::clearProjects() {
     ++(*project_request_id_); ///< Drop pages from the previous project load.
     projects_.clear();
     publishFilterOptions(); ///< The menu has no choices until the next page.
-    sendProjectsListToQml(); ///< The combo shows Loading until the next page.
+    showProjectsPlaceholder("Non connecté"); ///< No find runs until someone signs in.
+    sendProjectsListToQml(); ///< The combo shows the placeholder until the next page.
     clearProjectSelected();
+}
+
+void ProjectSelector::reloadKeepingSelection() {
+    const std::int64_t projectId = dal::selectedProject();
+    remembered_project_id_ =
+        projectId == -1 ? std::nullopt : std::optional<std::int64_t>(projectId);
+    clearProjects(); ///< None goes out first, so the other lists drop the old project.
+    loadProjectsAsync();
+}
+
+void ProjectSelector::restoreRememberedProject(const std::vector<poco::Project> &pageRows) {
+    if (!remembered_project_id_) {
+        return;
+    }
+    for (const poco::Project &project : projects_) {
+        if (project.id != *remembered_project_id_) {
+            continue;
+        }
+        remembered_project_id_.reset();
+        if (projectPassesFilters(project)) {
+            setSelectedProject(project.id); ///< The new account can still see this project.
+        }
+        return;
+    }
+    if (pageRows.size() < constants::pageSize().value) {
+        remembered_project_id_.reset(); ///< Last page, and the previous project is absent.
+    }
 }
 
 void ProjectSelector::updateProjectList(bool append, const utility::JsonStore &payload) {
@@ -334,6 +368,7 @@ void ProjectSelector::updateProjectList(bool append, const utility::JsonStore &p
     sortProjectsByName(); ///< The combo shows this page in alphabetical order.
     publishFilterOptions(); ///< The menu grows as later pages add values.
     sendProjectsListToQml();
+    restoreRememberedProject(rows); ///< An identity reload reselects the project when it is back.
 }
 
 void ProjectSelector::sortProjectsByName() {
@@ -399,6 +434,13 @@ void ProjectSelector::clearSelectionWhenHidden() {
         }
         return;
     }
+}
+
+void ProjectSelector::showProjectsPlaceholder(const std::string &text) {
+    if (!projects_placeholder_) {
+        return;
+    }
+    projects_placeholder_->set_value(text); ///< The combo reads this while its row list is empty.
 }
 
 void ProjectSelector::publishFilterOptions() {

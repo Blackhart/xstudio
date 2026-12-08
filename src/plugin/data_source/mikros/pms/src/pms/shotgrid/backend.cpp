@@ -17,6 +17,43 @@
 #include <utility>
 #include <vector>
 
+namespace {
+
+/**
+ * @brief Access token parsed from a successful auth body. Not stored yet.
+ */
+struct IssuedToken {
+    std::string access;                 ///< Bearer token.
+    std::optional<std::string> refresh; ///< New refresh token, when the body has one.
+    int expiresIn = 0;                  ///< Seconds until `access` expires.
+};
+
+/**
+ * @brief Reads a token body without touching the stored session.
+ * @param response HTTP result from `/auth/access_token`.
+ * @return Parsed token.
+ * @throw Error When the status is not 2xx or the token is missing.
+ */
+IssuedToken readIssuedToken(const httplib::Result &response) {
+    if (response->status < 200 || response->status >= 300) {
+        throw pms::Error(
+            "shotgrid: auth HTTP " + std::to_string(response->status) + ": " + response->body);
+    }
+    const nlohmann::json body = nlohmann::json::parse(response->body);
+    if (!body.contains("access_token") || !body.contains("expires_in")) {
+        throw pms::Error("shotgrid: auth response missing token");
+    }
+    IssuedToken issued;
+    issued.access = body.at("access_token").get<std::string>();
+    issued.expiresIn = body.at("expires_in").get<int>();
+    if (body.contains("refresh_token") && body["refresh_token"].is_string()) {
+        issued.refresh = body.at("refresh_token").get<std::string>();
+    }
+    return issued;
+}
+
+} // namespace
+
 namespace pms {
 namespace {
 
@@ -49,21 +86,6 @@ std::string findCollectionName(const std::string &typeName) {
         return "notes";
     }
     return typeName;
-}
-
-httplib::Params buildCredentialParams(const ShotGridAuth &auth) {
-    httplib::Params params;
-    if (const auto *script = std::get_if<ShotGridScriptAuth>(&auth)) {
-        params.emplace("grant_type", "client_credentials");
-        params.emplace("client_id", script->script_name);
-        params.emplace("client_secret", script->script_key);
-        return params;
-    }
-    const auto &user = std::get<ShotGridUserAuth>(auth);
-    params.emplace("grant_type", "password");
-    params.emplace("username", user.username);
-    params.emplace("password", user.password);
-    return params;
 }
 
 /**
@@ -102,11 +124,18 @@ ShotGridBackend::ShotGridBackend(ShotGridSite site, ShotGridMapping mapping)
     : site_(std::move(site)), mapping_(std::move(mapping)) {}
 
 void ShotGridBackend::setSearchLog(std::function<void(const std::string &)> searchLog) {
+    std::lock_guard<std::mutex> lock(mutex_);
     searchLog_ = std::move(searchLog);
 }
 
 void ShotGridBackend::setAuthLog(std::function<void(const std::string &)> authLog) {
+    std::lock_guard<std::mutex> lock(mutex_);
     authLog_ = std::move(authLog);
+}
+
+void ShotGridBackend::setCredentialSink(std::function<void(const std::string &)> sink) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    credentialSink_ = std::move(sink);
 }
 
 const ShotGridSchema &ShotGridBackend::extractSchemaFromIR(const Ir &ir) const {
@@ -134,48 +163,182 @@ void ShotGridBackend::connectIfNeeded() {
     if (hasUsableToken()) {
         return;
     }
-    storeAccessToken(requestAccessToken());
+    const bool spentRefresh = refresh_token_.has_value(); ///< A failed refresh cannot be sent again.
+    httplib::Result response = requestAccessToken();
+    if (response->status < 200 || response->status >= 300) {
+        if (spentRefresh) {
+            refresh_token_.reset();
+        }
+    }
+    storeAccessToken(response);
 }
 
 httplib::Params ShotGridBackend::buildAuthParams() const {
-    if (!refresh_token_) {
-        return buildCredentialParams(site_.auth);
+    if (refresh_token_) {
+        httplib::Params params;
+        params.emplace("grant_type", "refresh_token");
+        params.emplace("refresh_token", *refresh_token_);
+        return params;
     }
-    httplib::Params params;
-    params.emplace("grant_type", "refresh_token");
-    params.emplace("refresh_token", *refresh_token_);
-    return params;
+    if (user_mode_) {
+        throw Error("shotgrid: user session expired"); ///< A spent user session is not replaced.
+    }
+    throw Error("shotgrid: not signed in");
 }
 
-httplib::Result ShotGridBackend::requestAccessToken() {
+httplib::Result ShotGridBackend::postAuth(const httplib::Params &params) {
     auto client = openHttpClient(site_.base_url);
     const httplib::Headers headers = {{"Accept", kAcceptJson}};
     httplib::Result response =
-        client->Post(std::string(kApiRoot) + "/auth/access_token", headers, buildAuthParams());
+        client->Post(std::string(kApiRoot) + "/auth/access_token", headers, params);
     if (!response) {
         throwIfNoHttpResponse("auth request failed", response);
     }
     return response;
 }
 
+httplib::Result ShotGridBackend::requestAccessToken() { return postAuth(buildAuthParams()); }
+
 void ShotGridBackend::storeAccessToken(const httplib::Result &response) {
-    if (response->status < 200 || response->status >= 300) {
-        throw Error(
-            "shotgrid: auth HTTP " + std::to_string(response->status) + ": " + response->body);
+    const IssuedToken issued = readIssuedToken(response); ///< Throws before any field changes.
+    access_token_ = issued.access;
+    if (issued.refresh) {
+        refresh_token_ = std::move(*issued.refresh);
     }
-    const nlohmann::json body = nlohmann::json::parse(response->body);
-    if (!body.contains("access_token") || !body.contains("expires_in")) {
-        throw Error("shotgrid: auth response missing token");
+    token_expires_ = std::chrono::steady_clock::now() + std::chrono::seconds(issued.expiresIn);
+    logAuth(issued.expiresIn);
+    notifyCredentialSink();
+}
+
+ShotGridIdentity ShotGridBackend::signInWithSessionToken(const std::string &sessionToken) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    throwIfBaseUrlEmpty();
+    if (sessionToken.empty()) {
+        throw Error("shotgrid: session token is empty");
     }
-    access_token_ = body.at("access_token").get<std::string>();
-    if (body.contains("refresh_token") && body["refresh_token"].is_string()) {
-        refresh_token_ = body.at("refresh_token").get<std::string>();
+    httplib::Params params;
+    params.emplace("grant_type", "session_token");
+    params.emplace("session_token", sessionToken);
+    const IssuedToken issued = readIssuedToken(postAuth(params)); ///< Failure leaves the previous session.
+    forgetTokens();
+    user_mode_ = true;
+    session_id_ = sessionToken;
+    access_token_ = issued.access;
+    refresh_token_ = issued.refresh;
+    token_expires_ = std::chrono::steady_clock::now() + std::chrono::seconds(issued.expiresIn);
+    label_ = readSignedInLabel(); ///< A failed lookup still leaves the user signed in.
+    logAuth(issued.expiresIn);
+    notifyCredentialSink();
+    return copyIdentity();
+}
+
+ShotGridIdentity ShotGridBackend::signInWithRefreshToken(const std::string &refreshToken) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    throwIfBaseUrlEmpty();
+    if (refreshToken.empty()) {
+        throw Error("shotgrid: refresh token is empty");
     }
-    const int expiresIn = body.at("expires_in").get<int>();
-    token_expires_ = std::chrono::steady_clock::now() + std::chrono::seconds(expiresIn);
-    if (authLog_) {
-        authLog_("auth ok expires_in=" + std::to_string(expiresIn));
+    httplib::Params params;
+    params.emplace("grant_type", "refresh_token");
+    params.emplace("refresh_token", refreshToken);
+    const IssuedToken issued = readIssuedToken(postAuth(params)); ///< Failure leaves the previous session.
+    forgetTokens();
+    user_mode_ = true; ///< `session_id_` stays, so a later session grant can still be stored.
+    access_token_ = issued.access;
+    refresh_token_ = issued.refresh;
+    token_expires_ = std::chrono::steady_clock::now() + std::chrono::seconds(issued.expiresIn);
+    if (label_.empty()) {
+        label_ = readSignedInLabel();
     }
+    logAuth(issued.expiresIn);
+    notifyCredentialSink();
+    return copyIdentity();
+}
+
+void ShotGridBackend::signOut() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    user_mode_ = false;
+    session_id_.clear();
+    label_.clear();
+    forgetTokens(); ///< The next connect has no token until the next sign-in.
+}
+
+ShotGridIdentity ShotGridBackend::identity() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return copyIdentity();
+}
+
+ShotGridIdentity ShotGridBackend::copyIdentity() const {
+    ShotGridIdentity id;
+    id.user = user_mode_;
+    id.label = label_;
+    if (!user_mode_) {
+        return id;
+    }
+    if (refresh_token_) {
+        id.refresh_token = *refresh_token_;
+    }
+    id.session_id = session_id_;
+    return id;
+}
+
+std::string ShotGridBackend::readSignedInLabel() const {
+    if (!access_token_) {
+        return {};
+    }
+    const std::string url = std::string(kApiRoot) +
+                            "/entity/human_users/_search?fields=login,name&page%5Bsize%5D=1&page%"
+                            "5Bnumber%5D=1";
+    nlohmann::json filters = nlohmann::json::array();
+    filters.push_back("id");
+    filters.push_back("is");
+    filters.push_back(0); ///< ShotGrid uses id 0 for the current human user.
+    nlohmann::json body;
+    body["filters"] = std::move(filters);
+    auto client = openHttpClient(site_.base_url);
+    const httplib::Headers headers = {
+        {"Authorization", "Bearer " + *access_token_},
+        {"Accept", kAcceptJson},
+    };
+    httplib::Result response = client->Post(url.c_str(), headers, body.dump(), kContentTypeArray);
+    if (!response || response->status < 200 || response->status >= 300) {
+        return {}; ///< The token is already stored. The label is optional.
+    }
+    try {
+        const nlohmann::json payload = nlohmann::json::parse(response->body);
+        if (!payload.contains("data") || !payload["data"].is_array() || payload["data"].empty()) {
+            return {};
+        }
+        const nlohmann::json &row = payload["data"].front();
+        const nlohmann::json &attributes =
+            row.contains("attributes") && row["attributes"].is_object() ? row["attributes"] : row;
+        if (attributes.contains("login") && attributes["login"].is_string()) {
+            const std::string login = attributes["login"].get<std::string>();
+            if (!login.empty()) {
+                return login;
+            }
+        }
+        if (attributes.contains("name") && attributes["name"].is_string()) {
+            return attributes["name"].get<std::string>();
+        }
+    } catch (const std::exception &) {
+        return {};
+    }
+    return {};
+}
+
+void ShotGridBackend::logAuth(int expiresIn) const {
+    if (!authLog_) {
+        return;
+    }
+    authLog_("auth ok user=" + label_ + " expires_in=" + std::to_string(expiresIn));
+}
+
+void ShotGridBackend::notifyCredentialSink() const {
+    if (!user_mode_ || !refresh_token_ || !credentialSink_) {
+        return;
+    }
+    credentialSink_(*refresh_token_); ///< The sink stores it. It must not re-enter this backend.
 }
 
 void ShotGridBackend::forgetTokens() {
@@ -368,6 +531,7 @@ Page ShotGridBackend::buildPage(
 }
 
 Page ShotGridBackend::find(const Ir &ir) {
+    std::lock_guard<std::mutex> lock(mutex_);
     const ShotGridSchema &schema = extractSchemaFromIR(ir);
     connectIfNeeded();
     std::string url = buildEntityUrl(schema);
@@ -422,6 +586,7 @@ void ShotGridBackend::throwIfUpdateFailed(const httplib::Result &response) const
 }
 
 void ShotGridBackend::update(const Ir &ir) {
+    std::lock_guard<std::mutex> lock(mutex_);
     const ShotGridSchema &schema = extractSchemaFromIR(ir);
     connectIfNeeded();
     const std::string url = buildUpdateUrl(schema, ir.id);
@@ -431,6 +596,7 @@ void ShotGridBackend::update(const Ir &ir) {
 }
 
 std::size_t ShotGridBackend::count(const Ir &ir) {
+    std::lock_guard<std::mutex> lock(mutex_);
     const ShotGridSchema &schema = extractSchemaFromIR(ir);
     connectIfNeeded();
     const std::string url = buildSummarizeUrl(schema);

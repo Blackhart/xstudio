@@ -44,12 +44,13 @@ cmake --version | head -1
 ninja --version
 
 # --- Qt SDK (official mirrors, no Qt account) ---------------------------------
-if [ -d "${QT6_DIR}" ]; then
+WEBENGINE_CMAKE="${QT_GCC}/lib/cmake/Qt6WebEngineWidgets/Qt6WebEngineWidgetsConfig.cmake"
+if [ -d "${QT6_DIR}" ] && [ -f "${WEBENGINE_CMAKE}" ]; then
     log "Qt already present at ${QT_GCC} (skipping aqtinstall)"
 else
-    log "Installing Qt ${QT_VERSION} (gcc_64 + qtimageformats + qtpdf) into ${QT_ROOT}"
+    log "Installing Qt ${QT_VERSION} (gcc_64 + qtimageformats + qtpdf + qtwebengine) into ${QT_ROOT}"
     python3 -m aqt install-qt linux desktop "${QT_VERSION}" gcc_64 \
-        --modules qtimageformats qtpdf \
+        --modules qtimageformats qtpdf qtwebchannel qtpositioning qtwebengine \
         --outputdir "${QT_ROOT}"
 fi
 

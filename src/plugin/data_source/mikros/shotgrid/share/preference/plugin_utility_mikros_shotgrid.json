@@ -1,0 +1,28 @@
+{
+    "plugin": {
+        "utility": {
+            "mikros_shotgrid": {
+                "shotgrid_refresh_token": {
+                    "context": [
+                        "PLUGIN"
+                    ],
+                    "datatype": "string",
+                    "default_value": "",
+                    "description": "ShotGrid user refresh token. Empty keeps the script account. Replaced on each refresh.",
+                    "path": "/plugin/utility/mikros_shotgrid/shotgrid_refresh_token",
+                    "value": ""
+                },
+                "shotgrid_session_id": {
+                    "context": [
+                        "PLUGIN"
+                    ],
+                    "datatype": "string",
+                    "default_value": "",
+                    "description": "ShotGrid browser session id used when the refresh token has expired.",
+                    "path": "/plugin/utility/mikros_shotgrid/shotgrid_session_id",
+                    "value": ""
+                }
+            }
+        }
+    }
+}

@@ -9,6 +9,7 @@ Mikros Shot Browser panel for xSTUDIO. The query core covers `project`,
 mikros/
   pms/                 shared lib (libpms.so): query, schema, backends,
                        process-wide Session + CachingBackend
+  shotgrid/            ShotGrid → Connexion menu. User session is the only auth.
   shotbrowser/
     src/
       model/
@@ -66,13 +67,14 @@ on a worker thread.
 export MIKROS_PMS_BACKEND=shotgrid
 export PMS_SCHEMA_PATH=/path/to/schema.yaml   # optional; shotbrowser sets the installed copy when unset
 export SHOTGRID_URL=https://your-site.shotgunstudio.com
-export SHOTGRID_CLIENT_ID=your_script_name
-export SHOTGRID_CLIENT_SECRET=your_script_key
 export SHOTGRID_MAPPING=/path/to/mapping.yaml
 ```
 
-Runtime auth is a script (`client_credentials`). The `ShotGridBackend` API also
-accepts a user login (`password` grant) for permission tests.
+There is no script account. **ShotGrid → Connexion**, from the Mikros ShotGrid
+plugin, is the only sign-in. Until that session is active the project combo
+says `Non connecté` and no catalog is loaded. The Shot Browser reloads its
+lists when the identity changes. See
+[`../shotgrid/README.md`](../shotgrid/README.md).
 
 ## Plugin build
 
