@@ -108,7 +108,7 @@ class PlaylistTree : public QObject {
      *
      * Empty text clears the filter and loads the unfiltered list. Does not clear the
      * tree; the caller runs `clearPlaylists` first. Returns before the pages arrive.
-     * @param text Exact id (all digits) or name substring. Trimmed by the DAL.
+     * @param text Exact id (one all-digit token) or name tokens. Spaces separate substrings that must all appear. Trimmed by the DAL.
      */
     void loadPlaylistsFromNameOrIdAsync(const std::string &text);
 
@@ -390,7 +390,7 @@ class PlaylistTree : public QObject {
         std::make_shared<std::atomic<std::uint64_t>>(0); ///< Drops stale playlist-name fetches and pages.
     std::optional<std::string> next_cursor_; ///< Continuation for the next name page. Empty when finished.
     bool more_incoming_ = false; ///< True while a load-more name page is still on the way.
-    std::string search_query_; ///< Name-or-id filter. Empty means no Where on name/id.
+    std::string search_query_; ///< Name tokens or one id. Empty means no Where on name/id. Spaces separate substrings that must all appear.
     int playlist_total_ = -1; ///< Server match count for the footer. -1 until the count arrives.
     std::map<std::int64_t, std::string>
         uploaded_movie_by_id_; ///< Signed movie URLs keyed by version id.

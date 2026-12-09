@@ -84,13 +84,13 @@ class ShotTreeFilterModel : public QSortFilterProxyModel {
     explicit ShotTreeFilterModel(QObject *parent = nullptr);
 
     /**
-     * @brief Current substring filter.
+     * @brief Current token filter.
      */
     [[nodiscard]] QString filterText() const { return filter_text_; }
 
     /**
-     * @brief Sets the substring filter and invalidates the proxy.
-     * @param text Case-insensitive needle. Empty shows every row.
+     * @brief Sets the token filter and invalidates the proxy.
+     * @param text Space-separated substrings. Each must appear in the name. Empty shows every row.
      */
     void setFilterText(const QString &text);
 
@@ -108,7 +108,7 @@ class ShotTreeFilterModel : public QSortFilterProxyModel {
     filterAcceptsRow(int source_row, const QModelIndex &source_parent) const override;
 
   private:
-    QString filter_text_; ///< Substring matched against `name`.
+    QString filter_text_; ///< Tokens matched against name. Blank shows every row.
 };
 
 /**
@@ -135,13 +135,13 @@ class ShotTree : public QObject {
     [[nodiscard]] QAbstractItemModel *treeModel();
 
     /**
-     * @brief Substring filter forwarded to the proxy.
+     * @brief Token filter forwarded to the proxy.
      */
     [[nodiscard]] QString filterText() const;
 
     /**
-     * @brief Sets the substring filter shown in the tree.
-     * @param text Case-insensitive needle.
+     * @brief Sets the token filter shown in the tree.
+     * @param text Space-separated substrings. Each must appear in the name.
      */
     void setFilterText(const QString &text);
 

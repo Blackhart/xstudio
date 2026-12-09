@@ -64,7 +64,7 @@ class VersionList : public QObject {
      *
      * Empty text clears the filter and loads the unfiltered list. Does not clear the
      * cards; the caller runs `clearVersions` first. Returns before the pages arrive.
-     * @param text Exact id (all digits) or name substring. Trimmed by the DAL.
+     * @param text Exact id (one all-digit token) or name tokens. Spaces separate substrings that must all appear. Trimmed by the DAL.
      */
     void loadVersionsFromNameOrIdAsync(const std::string &text);
 
@@ -285,7 +285,7 @@ class VersionList : public QObject {
         std::make_shared<std::atomic<std::uint64_t>>(0); ///< Drops stale version fetches and pages.
     std::optional<std::string> next_cursor_; ///< Continuation for the next page. Empty when finished.
     bool more_incoming_ = false; ///< True while a load-more page is still on the way.
-    std::string search_query_; ///< Name-or-id filter. Empty means no Where on name/id.
+    std::string search_query_; ///< Name tokens or one id. Empty means no Where on name/id. Spaces separate substrings that must all appear.
     module::StringAttribute *footer_ = nullptr; ///< Footer text for the QML list.
     int version_total_ = -1; ///< Server match count for the footer. -1 until the count arrives.
     module::BooleanAttribute *versions_loaded_ = nullptr; ///< True once the current request has delivered a page.

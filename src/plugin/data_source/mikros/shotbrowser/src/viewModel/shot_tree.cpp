@@ -13,6 +13,7 @@
 
 #include <QCollator>
 #include <QQmlEngine>
+#include <QRegularExpression>
 #include <QString>
 #include <QtQml>
 
@@ -162,17 +163,48 @@ int packedSequenceIndex(quintptr id) { return int((id >> 1) & 0x7FFFu); }
 int packedShotIndex(quintptr id) { return int((id >> 16) & 0xFFFFu); }
 
 /**
- * @brief True when a row's name contains the filter text, or its id equals it.
+ * @brief Splits a search box value into non-empty tokens.
+ * @param text Raw filter. Whitespace separates tokens.
+ * @return Tokens in order. Empty when the text is blank.
+ */
+QStringList searchTokens(const QString &text) {
+    return text.split(QRegularExpression(QStringLiteral("\\s+")), Qt::SkipEmptyParts);
+}
+
+/**
+ * @brief True when the name contains every token.
+ * @param name Sequence or shot name.
+ * @param tokens Non-empty search tokens.
+ * @return True when each token is a case-insensitive substring of `name`.
+ */
+bool nameContainsEveryToken(const QString &name, const QStringList &tokens) {
+    for (const QString &token : tokens) {
+        if (!name.contains(token, Qt::CaseInsensitive)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/**
+ * @brief True when a row's name contains every token, or its id equals the only token.
  * @param index Source model index for the sequence or shot.
- * @param text Case-insensitive needle for the name; exact match for the id.
+ * @param text Case-insensitive needles separated by whitespace. Blank shows the row.
  */
 bool rowMatchesFilter(const QModelIndex &index, const QString &text) {
-    const QString name = index.data(ShotTreeItemModel::NameRole).toString();
-    if (name.contains(text, Qt::CaseInsensitive)) {
+    const QStringList tokens = searchTokens(text); ///< Blank text has no needles.
+    if (tokens.isEmpty()) {
         return true;
     }
+    const QString name = index.data(ShotTreeItemModel::NameRole).toString();
+    if (nameContainsEveryToken(name, tokens)) {
+        return true;
+    }
+    if (tokens.size() != 1) {
+        return false; ///< An id match is one exact token, not "1500 10".
+    }
     const QString id = index.data(ShotTreeItemModel::IdRole).toString();
-    return id.compare(text, Qt::CaseInsensitive) == 0; ///< Id match is exact, not a substring.
+    return id.compare(tokens.front(), Qt::CaseInsensitive) == 0;
 }
 
 } // namespace

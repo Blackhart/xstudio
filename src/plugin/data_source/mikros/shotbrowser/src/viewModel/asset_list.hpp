@@ -66,7 +66,7 @@ class AssetList : public QObject {
      *
      * Does not clear the list; the caller runs `clearAssetsTree` first when needed.
      * Empty text clears the filter. Returns before the pages arrive.
-     * @param text Exact id (all digits) or name substring.
+     * @param text Exact id (one all-digit token) or name tokens. Spaces separate substrings that must all appear.
      */
     void loadAssetsFromNameOrIdAsync(const std::string &text);
 
@@ -183,7 +183,7 @@ class AssetList : public QObject {
 
     plugin::StandardPlugin &panel_; ///< Panel actor. Attributes and loads go through it.
     std::vector<poco::Asset> assets_; ///< Pages received for this list.
-    std::string search_query_; ///< Name or id filter. Empty means no Where.
+    std::string search_query_; ///< Name tokens or one id. Empty means no Where. Spaces separate substrings that must all appear.
     RequestGeneration asset_request_id_ =
         std::make_shared<std::atomic<std::uint64_t>>(0); ///< Drops stale asset fetches and pages.
     std::optional<std::string> next_cursor_; ///< Continuation for the next page. Empty when finished.
@@ -193,7 +193,7 @@ class AssetList : public QObject {
     module::StringAttribute *footer_ = nullptr; ///< Footer text for the QML list.
     module::BooleanAttribute *assets_loaded_ = nullptr; ///< True once the current request has delivered a page.
     module::StringAttribute *load_more_assets_ = nullptr; ///< QML bump that requests the next page.
-    module::StringAttribute *asset_search_ = nullptr; ///< Name or id the search bar wrote.
+    module::StringAttribute *asset_search_ = nullptr; ///< Name tokens or one id the search bar wrote. Spaces separate substrings that must all appear.
 };
 
 } // namespace xstudio::mikros_shotbrowser

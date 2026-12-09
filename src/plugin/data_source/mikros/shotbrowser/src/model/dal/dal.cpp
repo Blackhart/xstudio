@@ -291,7 +291,34 @@ bool isAllDigits(const std::string &text) {
 }
 
 /**
+ * @brief Splits a search box value into non-empty tokens.
+ * @param text Trimmed search text.
+ * @return Tokens in order. Empty when the text is blank.
+ */
+std::vector<std::string> splitSearchTokens(const std::string &text) {
+    std::vector<std::string> tokens;
+    std::string token;
+    for (unsigned char ch : text) {
+        if (std::isspace(ch) != 0) {
+            if (!token.empty()) {
+                tokens.push_back(std::move(token));
+                token.clear();
+            }
+            continue;
+        }
+        token.push_back(static_cast<char>(ch));
+    }
+    if (!token.empty()) {
+        tokens.push_back(std::move(token));
+    }
+    return tokens;
+}
+
+/**
  * @brief Adds a name-or-id Where when the search box is not empty.
+ *
+ * One token keeps the id-or-substring rule. Several tokens must all appear in the name.
+ *
  * @tparam QueryT Fluent query type.
  * @tparam IdField `Field<Entity, int64_t>` for `id`.
  * @tparam NameField `Field<Entity, string>` for `name`.
@@ -299,7 +326,7 @@ bool isAllDigits(const std::string &text) {
  * @param idField Entity id proxy.
  * @param nameField Entity name proxy.
  * @param nameOrId Search text, or empty.
- * @return Query with an optional Where on id or name contains.
+ * @return Query with an optional Where. One token keeps the id-or-substring rule.
  */
 template <typename QueryT, typename IdField, typename NameField>
 QueryT applyNameOrId(
@@ -310,18 +337,25 @@ QueryT applyNameOrId(
     if (!nameOrId) {
         return query;
     }
-    const std::string text = trimAscii(*nameOrId);
-    if (text.empty()) {
-        return query;
+    const std::vector<std::string> tokens = splitSearchTokens(trimAscii(*nameOrId));
+    if (tokens.empty()) {
+        return query; ///< Blank text clears the filter.
     }
-    if (isAllDigits(text)) {
-        try {
-            return query.Where(idField == static_cast<std::int64_t>(std::stoll(text)));
-        } catch (const std::exception &) {
-            return query.Where(pms::contains(nameField, text)); ///< Too large for an id: treat as name.
+    if (tokens.size() == 1) {
+        const std::string &text = tokens.front();
+        if (isAllDigits(text)) {
+            try {
+                return query.Where(idField == static_cast<std::int64_t>(std::stoll(text)));
+            } catch (const std::exception &) {
+                return query.Where(pms::contains(nameField, text)); ///< Too large for an id: treat as name.
+            }
         }
+        return query.Where(pms::contains(nameField, text));
     }
-    return query.Where(pms::contains(nameField, text));
+    for (const std::string &token : tokens) {
+        query = query.Where(pms::contains(nameField, token)); ///< Every token must appear.
+    }
+    return query;
 }
 
 /**

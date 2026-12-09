@@ -251,7 +251,7 @@ RowPage<poco::SequenceShots> findSequenceShots(
  * @param projectId Domain project `id`.
  * @param limit Maximum rows in the page. Must be greater than zero.
  * @param cursor Continuation from a prior RowPage::next_cursor, or empty.
- * @param nameOrId Optional exact id (all digits) or name substring.
+ * @param nameOrId Optional exact id (one all-digit token) or name tokens. Spaces separate substrings that must all appear.
  * @return Page of assets. Empty when none match or the lookup fails.
  */
 RowPage<poco::Asset> findAssets(
@@ -269,7 +269,7 @@ RowPage<poco::Asset> findAssets(
  * @param projectId Domain project `id`.
  * @param limit Maximum rows in the page. Must be greater than zero.
  * @param cursor Continuation from a prior RowPage::next_cursor, or empty.
- * @param nameOrId Optional exact id (all digits) or name substring.
+ * @param nameOrId Optional exact id (one all-digit token) or name tokens. Spaces separate substrings that must all appear.
  * @return Page of playlists. Empty when none match or the lookup fails.
  */
 RowPage<poco::Playlist> findPlaylists(
@@ -294,7 +294,7 @@ RowPage<poco::Playlist> findPlaylists(
  * @param shotId Optional shot `id`.
  * @param assetId Optional asset `id`.
  * @param playlistId Optional playlist `id`.
- * @param nameOrId Optional exact id (all digits) or name substring.
+ * @param nameOrId Optional exact id (one all-digit token) or name tokens. Spaces separate substrings that must all appear.
  * @return Page of list elements. Empty when none match or the lookup fails.
  */
 RowPage<poco::VersionListElement> findVersionListElements(
@@ -384,7 +384,7 @@ int getNumberOfShots(
 /**
  * @brief How many assets belong to a project.
  * @param projectId Domain project `id`.
- * @param nameOrId Optional exact id (all digits) or name substring.
+ * @param nameOrId Optional exact id (one all-digit token) or name tokens. Spaces separate substrings that must all appear.
  * @return Match count, or `0` when the lookup fails.
  */
 int getNumberOfAssets(
@@ -393,7 +393,7 @@ int getNumberOfAssets(
 /**
  * @brief How many playlists belong to a project.
  * @param projectId Domain project `id`.
- * @param nameOrId Optional exact id (all digits) or name substring.
+ * @param nameOrId Optional exact id (one all-digit token) or name tokens. Spaces separate substrings that must all appear.
  * @return Match count, or `0` when the lookup fails.
  */
 int getNumberOfPlaylists(
@@ -412,7 +412,7 @@ int getNumberOfPlaylists(
  * @param shotId Optional shot `id`.
  * @param assetId Optional asset `id`.
  * @param playlistId Optional playlist `id`.
- * @param nameOrId Optional exact id (all digits) or name substring.
+ * @param nameOrId Optional exact id (one all-digit token) or name tokens. Spaces separate substrings that must all appear.
  * @return Match count, or `0` when the lookup fails.
  */
 int getNumberOfVersions(
