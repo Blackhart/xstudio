@@ -6,15 +6,20 @@
 #pragma once
 
 #include "utility/catalog.hpp"
+#include "viewModel/playlist_card.hpp"
+#include "viewModel/playlist_rows_model.hpp"
+#include "viewModel/version_card.hpp"
 
 using namespace xstudio;
 
 #include <QObject>
+#include <QString>
 
 #include <caf/message_handler.hpp>
 
 #include <atomic>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -22,6 +27,18 @@ using namespace xstudio;
 #include <vector>
 
 namespace xstudio::mikros_shotbrowser {
+
+/**
+ * @brief One playlist header and the version cards stored under it.
+ */
+struct PlaylistNode {
+    PlaylistCard header; ///< Name row.
+    bool open = false; ///< True when the view should expand this playlist again after a reset.
+    bool versions_loaded = false; ///< True after the last version page.
+    quintptr token = 0; ///< Stable model id. Zero until `issueToken`.
+    std::vector<poco::VersionListElement> elements; ///< Catalog rows, in link order.
+    std::vector<VersionCard> versions; ///< Display cards for `elements`.
+};
 
 /**
  * @brief View model of the playlist tree.
@@ -32,6 +49,7 @@ namespace xstudio::mikros_shotbrowser {
  */
 class PlaylistTree : public QObject {
     Q_OBJECT
+    Q_PROPERTY(QAbstractItemModel *rows READ rows CONSTANT)
 
   public:
     /**
@@ -41,11 +59,34 @@ class PlaylistTree : public QObject {
     explicit PlaylistTree(plugin::StandardPlugin &panel);
 
     /**
+     * @brief Tree model for the playlist `TreeView`.
+     * @return The model that indexes `nodes_`.
+     */
+    [[nodiscard]] QAbstractItemModel *rows();
+
+    /**
+     * @brief Remembers that the view opened or closed this playlist.
+     *
+     * Opening writes `ExpandedPlaylist`, which loads versions when they are missing.
+     * Closing clears that attribute when it still names this playlist.
+     * @param name Playlist name shown on the header.
+     * @param open True when the view expanded the row.
+     */
+    Q_INVOKABLE void setPlaylistOpen(const QString &name, bool open);
+
+    /**
+     * @brief True when this playlist should be expanded after a reset.
+     * @param playlistIndex Index in `nodes_`.
+     * @return The stored `open` flag, or false when the index is out of range.
+     */
+    Q_INVOKABLE bool isPlaylistOpen(int playlistIndex) const;
+
+    /**
      * @brief Loads more playlist names, expands a playlist, runs a search, or opens a playlist.
      *
      * `LoadMorePlaylists` starts the next name page. `ExpandedPlaylist` starts a version load.
      * `PlaylistSearch` clears then reloads with the name-or-id filter.
-     * `OpenPlaylist` calls `open_playlist`.
+     * `OpenPlaylist` calls `open_playlist` with the value of that write, on the actor thread.
      * Other attributes are ignored.
      * @param attr_uuid Attribute the panel changed.
      * @param role Role that changed. Only Value is a request.
@@ -101,6 +142,23 @@ class PlaylistTree : public QObject {
     caf::message_handler message_handler_extensions();
 
   private:
+    friend class PlaylistRowsModel;
+
+    /**
+     * @brief Moves this tree onto the application thread.
+     *
+     * The playlist `TreeView` listens there. A `rowsInserted` emitted from the
+     * actor thread is delivered later, after the rows have already moved.
+     */
+    void adoptUiThread();
+
+    /**
+     * @brief Posts `action` when this call is not on the thread that owns the tree.
+     * @param action Work that reads or changes `nodes_` and `rows_`.
+     * @return True when `action` was posted. The caller leaves the model untouched.
+     */
+    bool deferToUi(std::function<void()> action);
+
     /**
      * @brief Copies stored thumbnail URLs onto the version rows.
      */
@@ -125,7 +183,7 @@ class PlaylistTree : public QObject {
     void applyPlaylistTranscoded(const utility::JsonStore &payload);
 
     /**
-     * @brief Publishes the playlist tree and the unfolded name.
+     * @brief Publishes the unfold name and the list attributes.
      * @param panel Panel actor that owns the attributes.
      */
     void initQmlAttributes(plugin::StandardPlugin &panel);
@@ -160,10 +218,49 @@ class PlaylistTree : public QObject {
 
     /**
      * @brief True when that playlist's versions were already loaded to the last page.
-     * @param playlistId Playlist in the current tree.
-     * @return True when `versionsLoaded` is set on that node.
+     * @param playlistId Playlist in `nodes_`.
+     * @return True when `versions_loaded` is set on that node.
      */
     bool versionsReady(std::int64_t playlistId) const;
+
+    /**
+     * @brief Registers this tree as the `PlaylistTreeBridge` singleton.
+     */
+    void registerQmlSingleton();
+
+    /**
+     * @brief Index of the playlist with this id, or -1.
+     * @param playlistId Domain playlist id.
+     * @return Index in `nodes_`.
+     */
+    [[nodiscard]] int findPlaylistIndex(std::int64_t playlistId) const;
+
+    /**
+     * @brief Index of the playlist with this name, or -1.
+     * @param name Header name.
+     * @return Index in `nodes_`.
+     */
+    [[nodiscard]] int findPlaylistIndexByName(const std::string &name) const;
+
+    /**
+     * @brief Assigns a stable model id when the node does not have one yet.
+     * @param node Playlist about to enter `nodes_`.
+     */
+    void assignToken(PlaylistNode &node);
+
+    /**
+     * @brief Inserts one playlist at its alphabetic position.
+     * @param node Header with an empty version list.
+     */
+    void insertPlaylist(PlaylistNode node);
+
+    /**
+     * @brief True when `left` sorts before `right` by name, then id.
+     * @param left First playlist.
+     * @param right Second playlist.
+     * @return True when `left` belongs first.
+     */
+    [[nodiscard]] bool playlistNameBefore(const PlaylistNode &left, const PlaylistNode &right) const;
 
     /**
      * @brief Loads versions for the name written in `ExpandedPlaylist`.
@@ -202,37 +299,13 @@ class PlaylistTree : public QObject {
     void clearFooterValue();
 
     /**
-     * @brief Adds one page of versions into that playlist, then sorts those versions.
+     * @brief Adds one page of versions into that playlist, in link order.
      * @param playlistId Playlist the page belongs to.
      * @param append False for the first page, which replaces that playlist's versions.
      * @param payload Version rows from the worker.
      */
     void updateVersionsForPlaylist(
         std::int64_t playlistId, bool append, const utility::JsonStore &payload);
-
-    /**
-     * @brief Sorts playlist nodes by name.
-     * @param tree Playlist array the QML shows.
-     */
-    void sortPlaylistsByName(nlohmann::json &tree) const;
-
-    /**
-     * @brief Sorts the version rows of one playlist by name.
-     * @param node Playlist object already stored in the tree.
-     */
-    void sortVersionsByName(nlohmann::json &node) const;
-
-    /**
-     * @brief Writes the tree to the attribute the QML reads.
-     * @param tree Playlist array, names and version rows.
-     */
-    void sendPlaylistTreeToQml(const nlohmann::json &tree);
-
-    /**
-     * @brief Tree currently displayed.
-     * @return The JSON array, or an empty array when the attribute is missing.
-     */
-    nlohmann::json treeValue() const;
 
     /**
      * @brief How many playlist nodes are currently in the tree.
@@ -247,17 +320,16 @@ class PlaylistTree : public QObject {
     [[nodiscard]] std::optional<std::string> activeSearchQuery() const;
 
     plugin::StandardPlugin &panel_; ///< Panel actor. Attributes and loads go through it.
+    PlaylistRowsModel rows_; ///< Tree the playlist `TreeView` reads.
+    std::vector<PlaylistNode> nodes_; ///< Playlists in alphabetic order.
     RequestGeneration playlist_request_id_ =
         std::make_shared<std::atomic<std::uint64_t>>(0); ///< Drops stale playlist-name fetches and pages.
     std::optional<std::string> next_cursor_; ///< Continuation for the next name page. Empty when finished.
     bool more_incoming_ = false; ///< True while a load-more name page is still on the way.
     std::string search_query_; ///< Name-or-id filter. Empty means no Where on name/id.
     int playlist_total_ = -1; ///< Server match count for the footer. -1 until the count arrives.
-    std::map<std::int64_t, std::vector<poco::VersionListElement>>
-        versions_by_playlist_; ///< List elements accumulated per playlist.
     std::map<std::int64_t, std::string>
         uploaded_movie_by_id_; ///< Signed movie URLs keyed by version id.
-    module::JsonAttribute *tree_ = nullptr; ///< Playlists with their version rows.
     module::StringAttribute *expanded_ = nullptr; ///< Playlist the user unfolded.
     module::BooleanAttribute *playlists_loaded_ = nullptr; ///< True once the current request has delivered a page.
     module::StringAttribute *load_more_playlists_ = nullptr; ///< QML bump that requests the next name page.

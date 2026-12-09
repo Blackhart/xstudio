@@ -8,8 +8,14 @@ import xStudio 1.0
 Rectangle {
     id: card
 
-    // Playlist tree injects one JSON object per header row.
-    required property var modelData
+    required property string name
+    required property real rowId
+    required property int versionCount
+    required property int openNotesCount
+    required property string departments
+    required property string createdAt
+    required property string category
+    required property string author
 
     property bool expanded: false
     property bool expandable: false
@@ -17,19 +23,6 @@ Rectangle {
     signal toggleRequested()
     signal openRequested()
     signal menuRequested(real x, real y)
-
-    function rowBag() {
-        if (modelData !== undefined && modelData !== null && typeof modelData === "object")
-            return modelData
-        return null
-    }
-
-    function field(key) {
-        const row = rowBag()
-        if (!row || row[key] === undefined || row[key] === null)
-            return ""
-        return String(row[key])
-    }
 
     function shown(value) {
         return value === "" ? "N/A" : value
@@ -52,24 +45,8 @@ Rectangle {
         return clock.length >= 5 ? clock.substring(0, 5) : clock
     }
 
-    readonly property string label: field("name")
-    readonly property int versionCount: {
-        const row = rowBag()
-        if (!row || row.versionCount === undefined || row.versionCount === null)
-            return 0
-        return Number(row.versionCount)
-    }
-    readonly property int openNotesCount: {
-        const row = rowBag()
-        if (!row || row.openNotesCount === undefined || row.openNotesCount === null)
-            return 0
-        return Number(row.openNotesCount)
-    }
+    readonly property string label: name
     readonly property bool hasOpenNotes: openNotesCount > 0
-    readonly property string departments: field("departments")
-    readonly property string createdAt: field("createdAt")
-    readonly property string category: field("category")
-    readonly property string author: field("author")
 
     width: parent ? parent.width : 0
     height: XsStyleSheet.widgetStdHeight * 2

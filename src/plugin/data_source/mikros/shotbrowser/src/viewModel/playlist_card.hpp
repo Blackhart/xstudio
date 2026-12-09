@@ -36,6 +36,13 @@ class PlaylistCard {
     [[nodiscard]] nlohmann::json toJson() const;
 
     [[nodiscard]] std::int64_t id() const { return id_; }
+    [[nodiscard]] const std::string &name() const { return name_; }
+    [[nodiscard]] std::size_t versionCount() const { return version_count_; }
+    [[nodiscard]] std::int64_t openNotesCount() const { return open_notes_count_; }
+    [[nodiscard]] const std::string &departments() const { return departments_; }
+    [[nodiscard]] const std::string &createdAt() const { return created_at_; }
+    [[nodiscard]] const std::string &category() const { return category_; }
+    [[nodiscard]] const std::string &author() const { return author_; }
 
   private:
     std::int64_t id_ = 0;

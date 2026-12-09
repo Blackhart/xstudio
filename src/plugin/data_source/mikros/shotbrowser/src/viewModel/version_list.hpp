@@ -1,21 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0
 /**
  * @file viewModel/version_list.hpp
- * @brief Version list view model: catalog load, JSON cards, and open media.
+ * @brief Version list view model: catalog load, the card model, and open media.
  */
 #pragma once
 
 #include "utility/catalog.hpp"
 #include "viewModel/version_card.hpp"
+#include "viewModel/version_list_model.hpp"
 
 using namespace xstudio;
 
+#include <QAbstractListModel>
 #include <QObject>
 
 #include <caf/message_handler.hpp>
 
 #include <atomic>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -26,11 +29,11 @@ namespace xstudio::mikros_shotbrowser {
 /**
  * @brief View model of the version catalog load and open action.
  *
- * Holds plain `VersionCard` objects. The list is published as a `JsonAttribute`
- * that QML reads as `VersionCards`.
+ * Holds plain `VersionCard` objects. QML reads them through `cards`.
  */
 class VersionList : public QObject {
     Q_OBJECT
+    Q_PROPERTY(QAbstractListModel *cards READ cards CONSTANT)
 
   public:
     /**
@@ -38,6 +41,12 @@ class VersionList : public QObject {
      * @param panel Panel actor. Attributes are created on it, and loads are spawned through it.
      */
     explicit VersionList(plugin::StandardPlugin &panel);
+
+    /**
+     * @brief Card model for the version `ListView`.
+     * @return The model that indexes `versions_`.
+     */
+    [[nodiscard]] QAbstractListModel *cards();
 
     /**
      * @brief Loads the first version page when a project is selected.
@@ -68,7 +77,7 @@ class VersionList : public QObject {
     void loadMoreVersionsAsync();
 
     /**
-     * @brief Clears the cards and the JSON attribute.
+     * @brief Clears the cards and resets the list model.
      *
      * The panel calls this before a reload, when the project changes, or when the playlist tab is showing.
      * Does not clear `search_query_`.
@@ -85,14 +94,15 @@ class VersionList : public QObject {
      * @brief Starts a load-more, a search, or an open when QML writes the matching attribute.
      *
      * `LoadMoreVersions` starts the next page. `VersionSearch` clears then reloads
-     * with the name-or-id filter. `OpenVersion` calls `open_version`.
-     * `PreviewVersion` calls `preview_version`. Other attributes are ignored.
+     * with the name-or-id filter. `OpenVersion` and `PreviewVersion` pass the value
+     * of that write to the UI thread. Other attributes are ignored.
      * @param attr_uuid Attribute the panel changed.
      * @param role Role that changed. Only Value is a request.
      */
     void attribute_changed(const utility::Uuid &attr_uuid, int role);
 
   private:
+    friend class VersionListModel;
     friend class VersionPageHandler;
     friend class VersionThumbHandler;
     friend class VersionTranscodedHandler;
@@ -110,25 +120,25 @@ class VersionList : public QObject {
     void preview_version(const std::string &text);
 
     /**
-     * @brief Applies local thumb URLs on matching cards and republishes JSON once.
+     * @brief Applies local thumb URLs on matching cards and notifies those rows.
      * @param payload Array of `{versionId, image}` from the `version_thumbs` mail.
      */
     void applyCardImages(const utility::JsonStore &payload);
 
     /**
-     * @brief Applies signed uploaded-movie URLs on matching cards and republishes JSON once.
+     * @brief Applies signed uploaded-movie URLs on matching cards and notifies those rows.
      * @param payload Array of `{versionId, uploadedMovie}` from the `version_transcoded` mail.
      */
     void applyCardTranscoded(const utility::JsonStore &payload);
 
     /**
-     * @brief Publishes the version cards, list attributes, and status styles.
+     * @brief Publishes the list attributes and status styles.
      * @param panel Panel actor that owns the attributes.
      */
     void initQmlAttributes(plugin::StandardPlugin &panel);
 
     /**
-     * @brief Drops a stale page, otherwise merges new versions by id and publishes JSON.
+     * @brief Drops a stale page, otherwise merges new versions by id and inserts them.
      * @param requestId Generation carried by the catalog mail.
      * @param append Unused; merge by id is the update path. Kept for the catalog mail shape.
      * @param payload Object with `rows` and optional `next_cursor` from the worker.
@@ -151,11 +161,6 @@ class VersionList : public QObject {
     void appendVersions(const std::vector<poco::VersionListElement> &newRows);
 
     /**
-     * @brief Writes the cards array to the `VersionCards` attribute.
-     */
-    void sendVersionCardsToQml();
-
-    /**
      * @brief Resolves thumbnails for the given version ids and mails ready URLs.
      * @param projectId Project for the thumb cache path.
      * @param versionIds Ids of the new cards.
@@ -171,11 +176,38 @@ class VersionList : public QObject {
         std::int64_t projectId, const std::vector<poco::VersionListElement> &rows);
 
     /**
+     * @brief Moves this list onto the application thread.
+     *
+     * The version `ListView` listens there. A reset delivered later counts rows
+     * that a page insert has already added.
+     */
+    void adoptUiThread();
+
+    /**
+     * @brief Posts `action` when this call is not on the thread that owns the list.
+     * @param action Work that reads or changes `versions_` and `cards_`.
+     * @return True when `action` was posted. The caller leaves the model untouched.
+     */
+    bool deferToUi(std::function<void()> action);
+
+    /**
+     * @brief Registers this list as the `VersionListBridge` singleton.
+     */
+    void registerQmlSingleton();
+
+    /**
      * @brief Finds the card for `versionId`, or null when missing.
      * @param versionId Domain version id.
      * @return Matching card, or nullptr.
      */
     [[nodiscard]] VersionCard *findCard(std::int64_t versionId) const;
+
+    /**
+     * @brief Row of `versionId` in `versions_`, or -1 when missing.
+     * @param versionId Domain version id.
+     * @return Index for a `dataChanged` notice.
+     */
+    [[nodiscard]] int findCardRow(std::int64_t versionId) const;
 
     /**
      * @brief Drops a stale count, otherwise stores the total and refreshes the footer.
@@ -211,8 +243,8 @@ class VersionList : public QObject {
     [[nodiscard]] std::optional<std::string> activeSearchQuery() const;
 
     plugin::StandardPlugin &panel_; ///< Panel actor. Attributes and loads go through it.
-    std::vector<std::unique_ptr<VersionCard>> versions_; ///< Cards published as JSON.
-    module::JsonAttribute *version_cards_ = nullptr; ///< Array of card objects for QML.
+    VersionListModel cards_; ///< Rows the version `ListView` reads.
+    std::vector<std::unique_ptr<VersionCard>> versions_; ///< Cards `cards_` indexes.
     RequestGeneration version_request_id_ =
         std::make_shared<std::atomic<std::uint64_t>>(0); ///< Drops stale version fetches and pages.
     std::optional<std::string> next_cursor_; ///< Continuation for the next page. Empty when finished.

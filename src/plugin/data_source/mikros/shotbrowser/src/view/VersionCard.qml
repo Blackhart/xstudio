@@ -8,8 +8,23 @@ import xStudio 1.0
 Rectangle {
     id: card
 
-    // Version list and playlist: JSON object for one card (ListView injects it when required).
-    required property var modelData
+    // Roles from VersionListModel and PlaylistRowsModel. `rowId` is the domain id (`id` is reserved).
+    required property string name
+    required property real rowId
+    required property string image
+    required property string author
+    required property string createdAt
+    required property string frameRange
+    required property string description
+    required property string step
+    required property string status
+    required property string artisticStatus
+    required property string sites
+    required property int openNotesCount
+    required property bool syncedToClient
+    required property string frames
+    required property string movie
+    required property string uploadedMovie
 
     property bool chosen: false
     property int indent: 0
@@ -18,26 +33,6 @@ Rectangle {
     signal previewCurrent()
     signal openCurrent()
     signal menuRequested(real x, real y)
-
-    function rowBag() {
-        if (modelData !== undefined && modelData !== null && typeof modelData === "object")
-            return modelData
-        return null
-    }
-
-    function field(key) {
-        const row = rowBag()
-        if (!row || row[key] === undefined || row[key] === null)
-            return ""
-        return String(row[key])
-    }
-
-    function flag(key) {
-        const row = rowBag()
-        if (!row || row[key] === undefined || row[key] === null)
-            return false
-        return row[key] === true || row[key] === 1 || row[key] === "1"
-    }
 
     function shown(value) {
         return value === "" ? "N/A" : value
@@ -88,33 +83,12 @@ Rectangle {
         }
     }
 
-    readonly property string label: field("name")
-    readonly property string imageSource: {
-        const value = field("image")
-        return value
-    }
-    readonly property string author: field("author")
-    readonly property string createdAt: field("createdAt")
-    readonly property string frameRange: field("frameRange")
-    readonly property string description: field("description")
-    readonly property string stepName: field("step")
-    readonly property string stepStatus: field("status")
-    readonly property string artisticStatus: field("artisticStatus")
-    readonly property string sites: field("sites")
-    readonly property int openNotesCount: {
-        const row = rowBag()
-        if (!row || row.openNotesCount === undefined || row.openNotesCount === null)
-            return 0
-        return Number(row.openNotesCount)
-    }
+    readonly property string label: name
+    readonly property string imageSource: image
+    readonly property string stepName: step
+    readonly property string stepStatus: status
     readonly property bool hasOpenNotes: openNotesCount > 0
-    readonly property bool syncedToClient: flag("syncedToClient")
-    readonly property int versionId: {
-        const row = rowBag()
-        if (!row || row.id === undefined)
-            return 0
-        return Number(row.id)
-    }
+    readonly property real versionId: rowId
 
     readonly property int scrollGutter: ListView.view && ListView.view.rightSpacing !== undefined
             ? ListView.view.rightSpacing : 0

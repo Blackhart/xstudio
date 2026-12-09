@@ -26,7 +26,6 @@ ColumnLayout {
     property int switcherSpacing: 2
     property color listColor: "transparent"
     property bool tree: false
-    property bool playlistTree: false
     property int footerCount: -1
     property Component rowDelegate
     property bool infiniteScroll: false
@@ -35,15 +34,7 @@ ColumnLayout {
     signal loadMoreRequested()
     signal searchSubmitted(string text)
 
-    readonly property int count: {
-        if (!names)
-            return 0
-        if (names.count !== undefined)
-            return names.count ///< QAbstractListModel / QAbstractItemModel.
-        if (names.length)
-            return names.length ///< JSON / JS array (playlists, legacy).
-        return 0
-    }
+    readonly property int count: nameView.count ///< ListView count covers a JS array and a Qt model.
     readonly property int footerValue: footerCount >= 0 ? footerCount : count
     readonly property string footerLabel: customFooter
             ? footerText
@@ -51,8 +42,16 @@ ColumnLayout {
                : footerValue === 1 ? "1 " + footerNoun + " loaded"
                : footerValue + " " + footerNoun + "s loaded")
 
-    onNamesChanged: nameView.holdScroll() ///< A new page must not jump back to the top.
-    onCountChanged: nameView.holdScroll() ///< Model reset changes count without replacing `names`.
+    onNamesChanged: {
+        if (names && names.length === undefined)
+            return ///< A Qt model keeps its own scroll.
+        nameView.holdScroll() ///< A new JS page must not jump back to the top.
+    }
+    onCountChanged: {
+        if (names && names.length === undefined)
+            return ///< Inserts on a Qt model must not rewrite contentY.
+        nameView.holdScroll() ///< A JS array reset changes count without replacing `names`.
+    }
 
     // Call holdScrollAt with contentYForHold() before assigning a new `names` array.
     function contentYForHold() {
@@ -199,7 +198,7 @@ ColumnLayout {
             anchors.fill: parent
             visible: column.count > 0
             clip: true
-            spacing: column.tree && !column.playlistTree ? 1 : XsStyleSheet.panelPadding
+            spacing: column.tree ? 1 : XsStyleSheet.panelPadding
             model: column.names
             delegate: column.rowDelegate
 

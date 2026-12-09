@@ -1,18 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 import QtQuick
+import QtQuick.Controls.Basic
 import QtQuick.Layouts
 
 import xStudio 1.0
 import xstudio.qml.models 1.0
+import mikros.shotbrowser.playlists 1.0
 
-// Playlist names and the rows revealed when one is unfolded.
+// Playlist names, and the versions revealed when one row is expanded.
 Item {
     id: playlists
 
     property string resultMode: "playlist"
     property int switcherHeight: XsStyleSheet.widgetStdHeight + 4
     property int switcherSpacing: 2
-    property var openPlaylists: ({})
 
     signal resultChosen(string mode)
     signal previewRequested(var row)
@@ -21,17 +22,8 @@ Item {
     signal openPlaylistRequested(var row)
     signal menuPlaylistRequested(var row, var item, real x, real y)
 
-    function field(entry, key) {
-        if (!entry || entry[key] === undefined || entry[key] === null)
-            return ""
-        return String(entry[key])
-    }
-
-    function flag(entry, key) {
-        if (!entry || entry[key] === undefined || entry[key] === null)
-            return false
-        return entry[key] === true || entry[key] === 1 || entry[key] === "1"
-    }
+    readonly property int playlistRowHeight: XsStyleSheet.widgetStdHeight * 2
+    readonly property int versionRowHeight: (XsStyleSheet.widgetStdHeight + 1) * 4
 
     function listPlaceholder() {
         const projectId = String(selectedProject.value ?? "")
@@ -44,87 +36,33 @@ Item {
         return "No results"
     }
 
-    function playlistTreeNodes() {
-        let value = playlistTreeAttr.value
-        if (!value)
-            return []
-        if (typeof value === "string") {
-            try {
-                value = JSON.parse(value)
-            } catch (error) {
-                return []
-            }
-        }
-        return value.length ? value : []
-    }
-
-    function togglePlaylist(name) {
-        const opening = !openPlaylists[name]
-        const next = Object.assign({}, openPlaylists)
-        next[name] = opening
-        openPlaylists = next
-        if (opening)
-            expandedPlaylist.value = name
-        else if (expandedPlaylist.value === name)
-            expandedPlaylist.value = ""
-    }
-
-    function playlistTreeRows() {
-        const nodes = playlistTreeNodes()
-        const rows = []
-        for (let i = 0; i < nodes.length; i++) {
-            const node = nodes[i]
-            const name = String(node.name)
-            const versionCount = node.versionCount !== undefined
-                    ? Number(node.versionCount) : 0
-            const entries = node.versions && node.versions.length ? node.versions : []
-            const expanded = !!openPlaylists[name]
-            rows.push({
-                name: name,
-                id: node.id !== undefined ? node.id : 0,
-                versionCount: versionCount,
-                openNotesCount: node.openNotesCount !== undefined
-                        ? Number(node.openNotesCount) : 0,
-                departments: field(node, "departments"),
-                createdAt: field(node, "createdAt"),
-                category: field(node, "category"),
-                author: field(node, "author"),
-                depth: 0,
-                parent: versionCount > 0,
-                open: expanded,
-                kind: "playlist",
-                childCount: versionCount
-            })
-            if (!expanded)
+    function reopenOpenPlaylists() {
+        playlistView.forceLayout() ///< expand() needs the rows the reset just published.
+        const model = PlaylistTreeBridge.rows
+        const count = model.rowCount()
+        for (let playlistIndex = 0; playlistIndex < count; ++playlistIndex) {
+            if (!PlaylistTreeBridge.isPlaylistOpen(playlistIndex))
                 continue
-            for (let v = 0; v < entries.length; v++) {
-                const entry = entries[v]
-                const versionName = entry && entry.name !== undefined ? String(entry.name) : String(entry)
-                const versionImage = entry && entry.image ? String(entry.image) : ""
-                rows.push({
-                    name: versionName,
-                    image: versionImage,
-                    author: field(entry, "author"),
-                    createdAt: field(entry, "createdAt"),
-                    frameRange: field(entry, "frameRange"),
-                    description: field(entry, "description"),
-                    step: field(entry, "step"),
-                    status: field(entry, "status"),
-                    artisticStatus: field(entry, "artisticStatus"),
-                    sites: field(entry, "sites"),
-                    openNotesCount: entry && entry.openNotesCount !== undefined
-                            ? Number(entry.openNotesCount) : 0,
-                    syncedToClient: flag(entry, "syncedToClient"),
-                    id: entry && entry.id !== undefined ? entry.id : 0,
-                    depth: 1,
-                    parent: false,
-                    open: false,
-                    kind: "version",
-                    childCount: 0
-                })
-            }
+            const visual = playlistView.rowAtIndex(model.index(playlistIndex, 0))
+            if (visual >= 0 && !playlistView.isExpanded(visual))
+                playlistView.expand(visual) ///< A kept node stays open across a name-page reset.
         }
-        return rows
+    }
+
+    function maybeRequestMore() {
+        if (playlistView.rows <= 0)
+            return
+        let visual = playlistView.bottomRow ///< Last row actually inside the viewport.
+        if (visual < 0)
+            return
+        while (visual > 0 && playlistView.depth(visual) !== 0)
+            visual -= 1 ///< Versions do not count toward the last playlist names.
+        const playlistIndex = playlistView.index(visual, 0).row
+        const rootCount = PlaylistTreeBridge.rows.rowCount()
+        if (playlistIndex >= 0 && playlistIndex >= rootCount - 15) {
+            playlists.loadMoreToken += 1
+            loadMorePlaylists.value = String(playlists.loadMoreToken)
+        }
     }
 
     XsModuleData {
@@ -159,20 +97,8 @@ Item {
     }
 
     XsAttributeValue {
-        id: playlistTreeAttr
-        attributeTitle: "PlaylistTree"
-        model: attributes
-    }
-
-    XsAttributeValue {
         id: playlistsLoaded
         attributeTitle: "PlaylistsLoaded"
-        model: attributes
-    }
-
-    XsAttributeValue {
-        id: expandedPlaylist
-        attributeTitle: "ExpandedPlaylist"
         model: attributes
     }
 
@@ -190,141 +116,291 @@ Item {
 
     CatalogValue { id: footer; title: "PlaylistTreeFooter"; source: attributes }
 
-    Connections {
-        target: selectedProject
-        function onValueChanged() {
-            playlists.openPlaylists = ({})
-        }
-    }
-
     property int loadMoreToken: 0
-    property var treeRows: []
     property int previewedVersionId: 0 ///< Last previewed version card under a playlist.
 
-    // Watch the attribute without putting contentY in the `names:` binding (binding loop).
-    property var treeSource: playlistTreeAttr.value
-    onTreeSourceChanged: {
-        // clearPlaylists publishes []; reset chevrons (openPlaylists is not ExpandedPlaylist).
-        if (playlistTreeNodes().length === 0) {
-            openPlaylists = ({})
-            previewedVersionId = 0
-        }
-        reloadTreeRows()
+    Timer {
+        id: reopenAfterReset
+        interval: 1
+        repeat: false
+        onTriggered: playlists.reopenOpenPlaylists()
     }
-    onOpenPlaylistsChanged: reloadTreeRows()
+
+    Connections {
+        target: PlaylistTreeBridge.rows
+        function onModelReset() {
+            playlists.previewedVersionId = 0
+            reopenAfterReset.restart() ///< The view folds on reset; open nodes expand again.
+        }
+        function onRowsInserted(parent) {
+            if (!parent || !parent.valid)
+                return
+            const playlistIndex = parent.row
+            if (!PlaylistTreeBridge.isPlaylistOpen(playlistIndex))
+                return
+            Qt.callLater(function() {
+                const visual = playlistView.rowAtIndex(PlaylistTreeBridge.rows.index(playlistIndex, 0))
+                if (visual >= 0 && !playlistView.isExpanded(visual))
+                    playlistView.expand(visual) ///< Versions arrived after the chevron opened an empty row.
+            })
+        }
+    }
 
     property string previewContextKey: String(selectedProject.value ?? "")
                                        + "|" + String(browserMode.value ?? "")
                                        + "|" + String(selectedShelf.value ?? "")
     onPreviewContextKeyChanged: previewedVersionId = 0
 
-    // Hold scroll on append / thumbs; reset to top on clear or first page.
-    function reloadTreeRows() {
-        const rows = playlistTreeRows()
-        const previousCount = Array.isArray(treeRows) ? treeRows.length : 0
-        const nextCount = rows.length
-        if (nextCount === 0 || previousCount === 0)
-            playlistColumn.resetScrollToTop()
-        else
-            playlistColumn.holdScrollAt(playlistColumn.contentYForHold())
-        treeRows = rows
+    component Bar: RowLayout {
+        property int barHeight: XsStyleSheet.widgetStdHeight
+        spacing: 4
+        Layout.fillWidth: true
+        Layout.fillHeight: false
+        Layout.preferredHeight: barHeight
+        Layout.minimumHeight: barHeight
+        Layout.maximumHeight: barHeight
     }
 
-    NameColumn {
-        id: playlistColumn
+    ColumnLayout {
         anchors.fill: parent
-        resultSwitcher: true
-        switcherHeight: playlists.switcherHeight
-        switcherSpacing: playlists.switcherSpacing
-        resultMode: playlists.resultMode
-        onResultChosen: function(mode) { playlists.resultChosen(mode) }
-        loadedFooter: true
-        customFooter: true
-        footerText: footer.value
-        listColor: XsStyleSheet.panelBgColor
-        tree: true
-        playlistTree: true
-        names: playlists.treeRows
-        infiniteScroll: true
-        onLoadMoreRequested: {
-            playlists.loadMoreToken += 1
-            loadMorePlaylists.value = String(playlists.loadMoreToken)
-        }
-        onSearchSubmitted: function(text) {
-            playlistSearch.value = text
-        }
-        placeholder: {
-            selectedProject.value
-            browserMode.value
-            selectedShelf.value
-            playlistsLoaded.value
-            return playlists.listPlaceholder()
-        }
-        rowDelegate: playlistRow
-    }
+        spacing: XsStyleSheet.panelPadding
 
-    Component {
-        id: playlistRow
+        Bar {
+            barHeight: playlists.switcherHeight
+            spacing: playlists.switcherSpacing
 
-        Item {
-            id: row
-            required property var modelData
-
-            readonly property bool versionLine: modelData && modelData.kind === "version"
-            readonly property string label: {
-                if (modelData === undefined || modelData === null)
-                    return ""
-                if (modelData.name !== undefined)
-                    return String(modelData.name)
-                return String(modelData)
-            }
-            readonly property bool isParent: modelData && modelData.parent !== undefined ? modelData.parent : false
-            readonly property bool isOpen: modelData && modelData.open !== undefined ? modelData.open : false
-
-            width: ListView.view.width - (ListView.view.rightSpacing || 0)
-            height: versionLine
-                    ? (XsStyleSheet.widgetStdHeight + 1) * 4
-                    : XsStyleSheet.widgetStdHeight * 2
-
-            PlaylistCard {
-                id: playlistCard
-                visible: !row.versionLine
-                width: row.width
-                modelData: row.modelData
-                expandable: row.isParent
-                expanded: row.isOpen
-                onToggleRequested: playlists.togglePlaylist(row.label)
-                onOpenRequested: playlists.openPlaylistRequested({
-                    playlistId: row.modelData && row.modelData.id !== undefined
-                            ? Number(row.modelData.id) : 0,
-                    name: row.label
-                })
-                onMenuRequested: function(x, y) {
-                    playlists.menuPlaylistRequested({
-                        playlistId: row.modelData && row.modelData.id !== undefined
-                                ? Number(row.modelData.id) : 0,
-                        name: row.label
-                    }, playlistCard, x, y)
-                }
+            XsPrimaryButton {
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                Layout.preferredWidth: 0
+                Layout.fillHeight: true
+                text: "Versions"
+                isActive: playlists.resultMode === "versions"
+                onClicked: playlists.resultChosen("versions")
             }
 
-            VersionCard {
-                id: versionCard
-                visible: row.versionLine
-                modelData: row.modelData
-                statusStyles: playlists.statusStyles
-                indent: XsStyleSheet.widgetStdHeight / 1.2
-                chosen: versionCard.versionId !== 0
-                        && versionCard.versionId === playlists.previewedVersionId
-                onPreviewCurrent: {
-                    playlists.previewedVersionId = versionCard.versionId
-                    playlists.previewRequested(versionCard.payload())
+            XsPrimaryButton {
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                Layout.preferredWidth: 0
+                Layout.fillHeight: true
+                text: "Playlist"
+                isActive: playlists.resultMode === "playlist"
+                onClicked: playlists.resultChosen("playlist")
+            }
+        }
+
+        Rectangle {
+            Layout.fillWidth: true
+            Layout.preferredHeight: 2
+            color: XsStyleSheet.panelBgColor
+        }
+
+        Bar {
+            barHeight: playlists.switcherHeight
+
+            XsSearchBar {
+                id: resultSearch
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                placeholderText: "Search name or id…"
+
+                Keys.onPressed: function(event) {
+                    if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+                        playlistSearch.value = text
+                        event.accepted = true
+                    }
                 }
-                onOpenCurrent: playlists.openRequested(versionCard.payload())
-                onMenuRequested: function(x, y) {
-                    playlists.menuRequested(versionCard.payload(), versionCard, x, y)
+
+                function clearSearch() {
+                    text = ""
+                    playlistSearch.value = "" ///< Clear also reloads without a filter.
                 }
             }
+        }
+
+        Rectangle {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            color: XsStyleSheet.panelBgColor
+
+            XsLabel {
+                anchors.fill: parent
+                visible: playlistView.rows === 0
+                text: {
+                    selectedProject.value
+                    browserMode.value
+                    selectedShelf.value
+                    playlistsLoaded.value
+                    return playlists.listPlaceholder()
+                }
+                color: XsStyleSheet.hintColor
+                font.pixelSize: XsStyleSheet.fontSize * 1.2
+                font.weight: Font.Medium
+            }
+
+            TreeView {
+                id: playlistView
+                anchors.fill: parent
+                clip: true
+                visible: rows > 0
+                boundsBehavior: Flickable.StopAtBounds
+                flickDeceleration: 100000
+                maximumFlickVelocity: 800
+                selectionBehavior: TableView.SelectionDisabled
+                reuseItems: true
+                rowSpacing: XsStyleSheet.panelPadding
+                model: PlaylistTreeBridge.rows
+                rowHeightProvider: function (row) {
+                    return playlistView.depth(row) === 0
+                            ? playlists.playlistRowHeight
+                            : playlists.versionRowHeight
+                }
+                columnWidthProvider: function (column) { return Math.max(1, width) }
+
+                onContentYChanged: playlists.maybeRequestMore()
+                onContentHeightChanged: playlists.maybeRequestMore()
+                onHeightChanged: playlists.maybeRequestMore()
+
+                ScrollBar.vertical: XsScrollBar {
+                    visible: playlistView.height < playlistView.contentHeight
+                    policy: ScrollBar.AsNeeded
+                }
+
+                // Same step as the version list: one notch moves `widgetStdHeight`.
+                WheelHandler {
+                    onWheel: function(event) {
+                        const row = XsStyleSheet.widgetStdHeight
+                        const step = event.angleDelta.y !== 0
+                                     ? (event.angleDelta.y / 120) * row
+                                     : Math.max(-row, Math.min(row, event.pixelDelta.y))
+                        const limit = Math.max(0, playlistView.contentHeight - playlistView.height)
+                        playlistView.contentY = Math.max(0, Math.min(playlistView.contentY - step, limit))
+                        playlists.maybeRequestMore() ///< A notch already at the end does not move contentY.
+                        event.accepted = true
+                    }
+                }
+
+                delegate: TreeViewDelegate {
+                    id: line
+
+                    readonly property bool versionLine: depth !== 0
+
+                    implicitHeight: versionLine ? playlists.versionRowHeight : playlists.playlistRowHeight
+                    indentation: 0
+                    leftMargin: 0
+                    rightMargin: 0
+                    leftPadding: 0
+                    rightPadding: 0
+                    topPadding: 0
+                    bottomPadding: 0
+                    spacing: 0
+                    indicator: Item { width: 0; height: 0 }
+                    background: Item {}
+
+                    contentItem: Loader {
+                        width: line.width
+                        height: line.height
+                        sourceComponent: line.versionLine ? versionLineCard : playlistLineCard
+                    }
+
+                    Component {
+                        id: playlistLineCard
+
+                        PlaylistCard {
+                            id: playlistCard
+                            visible: !line.versionLine
+                            width: parent.width
+                            height: parent.height
+                            name: String(line.model.name ?? "")
+                            rowId: Number(line.model.rowId ?? 0)
+                            versionCount: Number(line.model.versionCount ?? 0)
+                            openNotesCount: Number(line.model.openNotesCount ?? 0)
+                            departments: String(line.model.departments ?? "")
+                            createdAt: String(line.model.createdAt ?? "")
+                            category: String(line.model.category ?? "")
+                            author: String(line.model.author ?? "")
+                            expandable: !!line.model.isParent
+                            expanded: line.expanded || !!line.model.open
+                            onToggleRequested: {
+                                const opening = !playlistCard.expanded
+                                if (!opening)
+                                    playlistView.collapse(line.row)
+                                else if (line.isTreeNode)
+                                    playlistView.expand(line.row) ///< Already loaded: the view can show the children.
+                                PlaylistTreeBridge.setPlaylistOpen(line.model.name, opening)
+                            }
+                            onOpenRequested: playlists.openPlaylistRequested({
+                                playlistId: playlistCard.rowId,
+                                name: playlistCard.name
+                            })
+                            onMenuRequested: function(x, y) {
+                                playlists.menuPlaylistRequested({
+                                    playlistId: playlistCard.rowId,
+                                    name: playlistCard.name
+                                }, playlistCard, x, y)
+                            }
+                        }
+                    }
+
+                    Component {
+                        id: versionLineCard
+
+                        VersionCard {
+                            id: versionCard
+                            visible: line.versionLine
+                            name: String(line.model.name ?? "")
+                            rowId: Number(line.model.rowId ?? 0)
+                            image: String(line.model.image ?? "")
+                            author: String(line.model.author ?? "")
+                            createdAt: String(line.model.createdAt ?? "")
+                            frameRange: String(line.model.frameRange ?? "")
+                            description: String(line.model.description ?? "")
+                            step: String(line.model.step ?? "")
+                            status: String(line.model.status ?? "")
+                            artisticStatus: String(line.model.artisticStatus ?? "")
+                            sites: String(line.model.sites ?? "")
+                            openNotesCount: Number(line.model.openNotesCount ?? 0)
+                            syncedToClient: !!line.model.syncedToClient
+                            frames: String(line.model.frames ?? "")
+                            movie: String(line.model.movie ?? "")
+                            uploadedMovie: String(line.model.uploadedMovie ?? "")
+                            statusStyles: playlists.statusStyles
+                            indent: XsStyleSheet.widgetStdHeight / 1.2
+                            chosen: versionCard.versionId !== 0
+                                    && versionCard.versionId === playlists.previewedVersionId
+                            onPreviewCurrent: {
+                                playlists.previewedVersionId = versionCard.versionId
+                                playlists.previewRequested(versionCard.payload())
+                            }
+                            onOpenCurrent: playlists.openRequested(versionCard.payload())
+                            onMenuRequested: function(x, y) {
+                                playlists.menuRequested(versionCard.payload(), versionCard, x, y)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        Rectangle {
+            Layout.fillWidth: true
+            Layout.preferredHeight: 2
+            Layout.maximumHeight: 2
+            color: XsStyleSheet.panelBgColor
+        }
+
+        XsText {
+            Layout.fillWidth: true
+            Layout.fillHeight: false
+            Layout.preferredHeight: implicitHeight
+            Layout.maximumHeight: implicitHeight
+            text: footer.value
+            color: "white"
+            font.pixelSize: XsStyleSheet.fontSize * 0.8
+            horizontalAlignment: Text.AlignRight
+            verticalAlignment: Text.AlignVCenter
+            rightPadding: XsStyleSheet.panelPadding
         }
     }
 }

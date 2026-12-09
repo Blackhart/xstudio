@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 /**
  * @file viewModel/version_list.cpp
- * @brief Version list: page load and JSON cards.
+ * @brief Version list: page load and the card model.
  */
 
 #include "viewModel/version_list.hpp"
@@ -17,6 +17,11 @@
 #include <caf/make_counted.hpp>
 #include <caf/unit.hpp>
 
+#include <QCoreApplication>
+#include <QQmlEngine>
+#include <QThread>
+#include <QtQml>
+
 #include <unordered_set>
 #include <utility>
 
@@ -26,6 +31,8 @@ using namespace xstudio;
 using namespace xstudio::mikros_shotbrowser;
 
 namespace xstudio::mikros_shotbrowser {
+
+VersionList *qml_version_list = nullptr; ///< Instance exposed to QML as VersionListBridge.
 
 using CatalogView = caf::const_typed_message_view<
     data_source::put_data_atom,
@@ -211,14 +218,55 @@ nlohmann::json versionStatusStyles() {
 
 } // namespace
 
-VersionList::VersionList(plugin::StandardPlugin &panel) : QObject(nullptr), panel_(panel) {
+VersionList::VersionList(plugin::StandardPlugin &panel)
+    : QObject(nullptr), panel_(panel), cards_(this) {
+    adoptUiThread(); ///< The view and the model share the application thread.
     initQmlAttributes(panel);
+    registerQmlSingleton();
+}
+
+void VersionList::adoptUiThread() {
+    QCoreApplication *app = QCoreApplication::instance();
+    if (app == nullptr || thread() == app->thread()) {
+        return; ///< Already on the UI thread, or the application is not up yet.
+    }
+    moveToThread(app->thread()); ///< Children, including `cards_`, follow this object.
+    if (thread() != app->thread()) {
+        trace::error("version list stayed off the UI thread"); ///< The view would count inserted rows twice.
+    }
+}
+
+bool VersionList::deferToUi(std::function<void()> action) {
+    if (QThread::currentThread() == thread()) {
+        return false; ///< This call already runs where the ListView listens.
+    }
+    QMetaObject::invokeMethod(this, std::move(action), Qt::QueuedConnection);
+    return true; ///< The UI thread applies the change, then the view updates inside it.
+}
+
+QAbstractListModel *VersionList::cards() { return &cards_; }
+
+void VersionList::registerQmlSingleton() {
+    qml_version_list = this;
+    static bool registered = false;
+    if (registered) {
+        return;
+    }
+    registered = true;
+    // Separate URI so VersionList.qml (in MikrosShotBrowser) does not import its own module.
+    qmlRegisterSingletonType<VersionList>(
+        "mikros.shotbrowser.versions",
+        1,
+        0,
+        "VersionListBridge",
+        [](QQmlEngine *engine, QJSEngine *) -> QObject * {
+            Q_ASSERT(qml_version_list != nullptr);
+            engine->setObjectOwnership(qml_version_list, QQmlEngine::CppOwnership);
+            return qml_version_list;
+        });
 }
 
 void VersionList::initQmlAttributes(plugin::StandardPlugin &panel) {
-    version_cards_ =
-        panel.add_json_attribute("VersionCards", "VersionCards", nlohmann::json::array());
-    version_cards_->expose_in_ui_attrs_group("mikros_shotbrowser_attributes");
     footer_ = panel.add_string_attribute("VersionListFooter", "VersionListFooter", "");
     footer_->expose_in_ui_attrs_group("mikros_shotbrowser_attributes");
     versions_loaded_ = panel.add_boolean_attribute("VersionsLoaded", "VersionsLoaded", false);
@@ -267,6 +315,9 @@ std::shared_ptr<const pms::ExprNode> versionShelfWhere() {
 } // namespace
 
 void VersionList::loadVersionsAsync() {
+    if (deferToUi([this]() { loadVersionsAsync(); })) {
+        return; ///< The cursor and the request id move with the model.
+    }
     if (dal::selectedProject() == -1) {
         return; ///< No project: leave whatever clearVersions already emptied.
     }
@@ -301,6 +352,9 @@ void VersionList::loadVersionsAsync() {
 }
 
 void VersionList::loadVersionsFromNameOrIdAsync(const std::string &text) {
+    if (deferToUi([this, text]() { loadVersionsFromNameOrIdAsync(text); })) {
+        return; ///< The search text is read again when the first page is built.
+    }
     // Empty text clears the filter and reloads.
     trace::info("ui search versions text=" + trace::quoted(text));
     search_query_ = text; ///< Empty clears the filter; the DAL trims before Where.
@@ -308,6 +362,9 @@ void VersionList::loadVersionsFromNameOrIdAsync(const std::string &text) {
 }
 
 void VersionList::loadMoreVersionsAsync() {
+    if (deferToUi([this]() { loadMoreVersionsAsync(); })) {
+        return; ///< `more_incoming_` is the latch the next page clears.
+    }
     if (dal::selectedProject() == -1 || !next_cursor_ || more_incoming_) {
         return; ///< Nothing left to fetch, or a more-page is already on the way.
     }
@@ -329,11 +386,15 @@ void VersionList::loadMoreVersionsAsync() {
 }
 
 void VersionList::clearVersions() {
+    if (deferToUi([this]() { clearVersions(); })) {
+        return; ///< Reset runs while the vector is still empty for the view.
+    }
     ++(*version_request_id_); ///< Drop pages that still belong to the previous selection.
     next_cursor_.reset();
+    cards_.beginReset(); ///< The view drops every row before the vector is empty.
     versions_.clear();
+    cards_.endReset();
     clearFooterValue(); ///< Clear until the next count arrives.
-    sendVersionCardsToQml();
     clearVersionsLoadedFlag();
     more_incoming_ = false;
 }
@@ -360,6 +421,9 @@ std::string formatVersionFooter(std::size_t loaded, int total) {
 
 void VersionList::updateVersionFooter(
     std::uint64_t requestId, const utility::JsonStore &payload) {
+    if (deferToUi([this, requestId, payload]() { updateVersionFooter(requestId, payload); })) {
+        return; ///< The footer total is read on the UI thread with the cards.
+    }
     if (requestId != version_request_id_->load()) {
         trace::drop("version_count", requestId); ///< clearVersions bumped the id on selection change.
         return;
@@ -389,7 +453,12 @@ void VersionList::clearVersionsLoadedFlag() {
 }
 
 void VersionList::updateVersionList(
-    std::uint64_t requestId, bool /*append*/, const utility::JsonStore &payload) {
+    std::uint64_t requestId, bool append, const utility::JsonStore &payload) {
+    if (deferToUi([this, requestId, append, payload]() {
+            updateVersionList(requestId, append, payload);
+        })) {
+        return; ///< Insert runs where the ListView can add these rows once.
+    }
     if (requestId != version_request_id_->load()) {
         trace::drop("version", requestId); ///< clearVersions bumped the id on project/parents change.
         return;
@@ -405,7 +474,6 @@ void VersionList::updateVersionList(
         rowsFromJson<poco::VersionListElement>(rowsJson);
     const std::vector<poco::VersionListElement> newRows = findUnknownVersionRows(rows);
     appendVersions(newRows);
-    sendVersionCardsToQml();
     refreshFooterValue(); ///< Show how many cards are loaded versus the server total.
     markVersionsLoaded();
     more_incoming_ = false; ///< This page arrived; another more-request may start.
@@ -435,11 +503,15 @@ void VersionList::appendVersions(const std::vector<poco::VersionListElement> &ne
     const std::int64_t projectId = dal::selectedProject();
     std::vector<std::int64_t> versionIds;
     versionIds.reserve(newRows.size());
+    const int first = static_cast<int>(versions_.size());
+    const int last = first + static_cast<int>(newRows.size()) - 1;
+    cards_.beginInsert(first, last); ///< Announce the page before the cards exist.
     versions_.reserve(versions_.size() + newRows.size());
     for (const poco::VersionListElement &row : newRows) {
         versions_.push_back(std::make_unique<VersionCard>(row, row.name));
         versionIds.push_back(row.id);
     }
+    cards_.endInsert();
     scheduleVersionThumbs(projectId, std::move(versionIds));
     scheduleVersionTranscoded(projectId, newRows);
 }
@@ -453,15 +525,13 @@ VersionCard *VersionList::findCard(std::int64_t versionId) const {
     return nullptr;
 }
 
-void VersionList::sendVersionCardsToQml() {
-    if (!version_cards_) {
-        return;
+int VersionList::findCardRow(std::int64_t versionId) const {
+    for (std::size_t index = 0; index < versions_.size(); ++index) {
+        if (versions_[index]->id() == versionId) {
+            return static_cast<int>(index);
+        }
     }
-    nlohmann::json rows = nlohmann::json::array();
-    for (const std::unique_ptr<VersionCard> &card : versions_) {
-        rows.push_back(card->toJson());
-    }
-    version_cards_->set_value(rows); ///< The QML ListView reads this attribute.
+    return -1;
 }
 
 void VersionList::scheduleVersionThumbs(
@@ -524,10 +594,12 @@ void VersionList::scheduleVersionTranscoded(
 }
 
 void VersionList::applyCardImages(const utility::JsonStore &payload) {
+    if (deferToUi([this, payload]() { applyCardImages(payload); })) {
+        return; ///< Image roles change on the thread that owns the cards.
+    }
     if (!payload.is_array() || payload.empty()) {
         return;
     }
-    bool changed = false;
     for (const auto &entry : payload) {
         if (!entry.contains("versionId") || !entry.contains("image")) {
             continue;
@@ -537,25 +609,22 @@ void VersionList::applyCardImages(const utility::JsonStore &payload) {
         if (image.empty()) {
             continue;
         }
-        for (std::unique_ptr<VersionCard> &card : versions_) {
-            if (card->id() != id) {
-                continue;
-            }
-            card->setImage(image);
-            changed = true;
-            break;
+        const int row = findCardRow(id);
+        if (row < 0) {
+            continue;
         }
-    }
-    if (changed) {
-        sendVersionCardsToQml(); ///< One republish for the whole batch.
+        versions_[static_cast<std::size_t>(row)]->setImage(image);
+        cards_.notifyImage(row); ///< The card redraws this image without rebuilding the list.
     }
 }
 
 void VersionList::applyCardTranscoded(const utility::JsonStore &payload) {
+    if (deferToUi([this, payload]() { applyCardTranscoded(payload); })) {
+        return; ///< Movie URLs change on the thread that owns the cards.
+    }
     if (!payload.is_array() || payload.empty()) {
         return;
     }
-    bool changed = false;
     for (const auto &entry : payload) {
         if (!entry.contains("versionId") || !entry.contains("uploadedMovie")) {
             continue;
@@ -565,18 +634,15 @@ void VersionList::applyCardTranscoded(const utility::JsonStore &payload) {
         if (uploaded.empty()) {
             continue;
         }
-        VersionCard *card = findCard(id);
-        if (!card) {
+        const int row = findCardRow(id);
+        if (row < 0) {
             continue;
         }
         poco::VersionTranscodedMedia media;
         media.id = id;
         media.uploaded_movie = uploaded;
-        card->setTranscoded(media);
-        changed = true;
-    }
-    if (changed) {
-        sendVersionCardsToQml(); ///< One republish for the whole batch.
+        versions_[static_cast<std::size_t>(row)]->setTranscoded(media);
+        cards_.notifyUploadedMovie(row); ///< The card keeps this URL for the next open.
     }
 }
 
@@ -696,6 +762,26 @@ void VersionList::preview_version(const std::string &text) {
 }
 
 void VersionList::attribute_changed(const utility::Uuid &attr_uuid, int role) {
+    if (role == module::Attribute::Value && open_version_ && attr_uuid == open_version_->uuid()) {
+        const std::string text = open_version_->value(); ///< This write only. The following JSON must not replay it.
+        if (deferToUi([this, text]() { open_version(text); })) {
+            return; ///< The card paths are read on the UI thread.
+        }
+        open_version(text);
+        return;
+    }
+    if (role == module::Attribute::Value && preview_version_ &&
+        attr_uuid == preview_version_->uuid()) {
+        const std::string text = preview_version_->value(); ///< This write only. The following JSON must not replay it.
+        if (deferToUi([this, text]() { preview_version(text); })) {
+            return; ///< The card paths are read on the UI thread.
+        }
+        preview_version(text);
+        return;
+    }
+    if (deferToUi([this, attr_uuid, role]() { attribute_changed(attr_uuid, role); })) {
+        return; ///< Search clears the model where the ListView is listening.
+    }
     if (role != module::Attribute::Value) {
         return;
     }
@@ -706,14 +792,6 @@ void VersionList::attribute_changed(const utility::Uuid &attr_uuid, int role) {
     if (version_search_ && attr_uuid == version_search_->uuid()) {
         clearVersions(); ///< Drop the previous filter result before the new first page.
         loadVersionsFromNameOrIdAsync(version_search_->value());
-        return;
-    }
-    if (open_version_ && attr_uuid == open_version_->uuid()) {
-        open_version(open_version_->value());
-        return;
-    }
-    if (preview_version_ && attr_uuid == preview_version_->uuid()) {
-        preview_version(preview_version_->value());
     }
 }
 

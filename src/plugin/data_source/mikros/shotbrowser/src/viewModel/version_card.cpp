@@ -26,6 +26,8 @@ VersionCard::VersionCard(const poco::VersionListElement &row, const std::string 
 
 void VersionCard::setImage(const std::string &path) { image_ = path; }
 
+void VersionCard::setLabel(const std::string &label) { name_ = label; }
+
 void VersionCard::setTranscoded(const poco::VersionTranscodedMedia &media) {
     uploaded_movie_ = media.uploaded_movie;
 }
