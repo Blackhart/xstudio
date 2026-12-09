@@ -3,7 +3,7 @@
  * @file utility/home.hpp
  * @brief Home directory shared by the thumbnail cache and the movie download.
  *
- * Quit deletes both folders and refuses further writes.
+ * The Shot Browser deletes both folders at launch, so one run does not keep the previous run's files.
  */
 #pragma once
 
@@ -24,14 +24,10 @@ std::filesystem::path homeDirectory();
 std::filesystem::path movieRoot();
 
 /**
- * @brief True once quit has closed the thumbnail and movie caches.
- * @return True when a writer must leave the cache untouched.
+ * @brief Deletes the thumbnail and movie folders left by the previous run.
+ *
+ * Called at launch, before a reader opens a file.
  */
-bool cachesClosed();
-
-/**
- * @brief Stops new cache writes and deletes the thumbnail and movie folders.
- */
-void closeAndClearCaches();
+void clearCacheFolders();
 
 } // namespace xstudio::mikros_shotbrowser::thumb

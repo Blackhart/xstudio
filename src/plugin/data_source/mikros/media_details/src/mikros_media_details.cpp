@@ -8,7 +8,6 @@
 
 #include "model/dal/dal.hpp"
 #include "model/log.hpp"
-#include "utility/thumbnails.hpp"
 #include "viewModel/media_details.hpp"
 #include "viewModel/version_notes.hpp"
 
@@ -49,11 +48,6 @@ MikrosMediaDetails::MikrosMediaDetails(
 }
 
 MikrosMediaDetails::~MikrosMediaDetails() = default;
-
-void MikrosMediaDetails::on_exit() {
-    thumb::closeAndClearThumbs(); ///< The shared thumbnail folder must not outlive xSTUDIO.
-    StandardPlugin::on_exit();
-}
 
 void MikrosMediaDetails::attribute_changed(
     const utility::Uuid &attr_uuid, const int role) {

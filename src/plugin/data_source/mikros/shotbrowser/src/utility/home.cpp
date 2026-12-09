@@ -3,7 +3,7 @@
  * @file utility/home.cpp
  * @brief Home directory shared by the thumbnail cache and the movie download.
  *
- * Quit deletes both folders and refuses further writes.
+ * The Shot Browser deletes both folders at launch, so one run does not keep the previous run's files.
  */
 
 #include "utility/home.hpp"
@@ -11,7 +11,6 @@
 #include "model/log.hpp"
 #include "utility/thumbnails.hpp"
 
-#include <atomic>
 #include <cstdlib>
 #include <system_error>
 
@@ -19,7 +18,18 @@ namespace xstudio::mikros_shotbrowser::thumb {
 
 namespace {
 
-std::atomic<bool> caches_closed{false}; ///< Set before the folders are deleted.
+/**
+ * @brief True when `root` is absent. An empty root counts as absent.
+ * @param root Folder to test.
+ * @return True when there is nothing left to delete.
+ */
+bool folderGone(const std::filesystem::path &root) {
+    if (root.empty()) {
+        return true;
+    }
+    std::error_code error;
+    return !std::filesystem::exists(root, error);
+}
 
 /**
  * @brief Deletes one cache folder.
@@ -31,10 +41,14 @@ void removeTree(const std::filesystem::path &root) {
     }
     std::error_code error;
     std::filesystem::remove_all(root, error);
-    std::error_code still_there;
-    if (error && std::filesystem::exists(root, still_there)) {
-        log::error("cache clear " + root.string() + " " + error.message());
+    if (!error || error == std::errc::no_such_file_or_directory) {
+        return; ///< Missing already, including a child that disappeared during the walk.
     }
+    if (folderGone(root)) {
+        return;
+    }
+    log::info(
+        "cache clear " + root.string() + " " + error.message() + "; next launch retries");
 }
 
 } // namespace
@@ -60,13 +74,14 @@ std::filesystem::path movieRoot() {
     return home / "xStudio" / "mikros_shotbrowser" / "movies";
 }
 
-bool cachesClosed() { return caches_closed.load(std::memory_order_acquire); }
-
-void closeAndClearCaches() {
-    caches_closed.store(true, std::memory_order_release); ///< Block writes before the folders disappear.
-    removeTree(thumbRoot()); ///< Thumbnails downloaded for the version cards.
-    removeTree(movieRoot()); ///< Movies downloaded when no local file exists.
-    log::info("cleared thumbnail and movie caches");
+void clearCacheFolders() {
+    const std::filesystem::path thumbs = thumbRoot();
+    const std::filesystem::path movies = movieRoot();
+    removeTree(thumbs); ///< Thumbnails downloaded for the version cards.
+    removeTree(movies); ///< Movies downloaded when no local file exists.
+    if (folderGone(thumbs) && folderGone(movies)) {
+        log::info("cleared thumbnail and movie caches");
+    }
 }
 
 } // namespace xstudio::mikros_shotbrowser::thumb

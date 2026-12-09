@@ -110,6 +110,7 @@ MikrosShotBrowser::MikrosShotBrowser(
     caf::actor_config &cfg, const utility::JsonStore &init_settings)
     : plugin::StandardPlugin(cfg, "MikrosShotBrowserPlugin", init_settings) {
 
+    thumb::clearCacheFolders(); ///< Previous run, before any reader opens a file.
     try {
         dal::initialize(); ///< The shot browser context exists before any screen reads it.
         shot_browser_ = std::make_unique<ShotBrowser>(*this);
@@ -137,11 +138,6 @@ MikrosShotBrowser::MikrosShotBrowser(
 }
 
 MikrosShotBrowser::~MikrosShotBrowser() = default;
-
-void MikrosShotBrowser::on_exit() {
-    thumb::closeAndClearCaches(); ///< Session caches must not outlive xSTUDIO.
-    StandardPlugin::on_exit();
-}
 
 void MikrosShotBrowser::attribute_changed(
     const utility::Uuid &attr_uuid, const int role) {

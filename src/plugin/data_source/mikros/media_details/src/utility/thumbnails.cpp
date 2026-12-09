@@ -16,7 +16,6 @@
 #include <QNetworkRequest>
 #include <QUrl>
 
-#include <atomic>
 #include <filesystem>
 #include <fstream>
 #include <system_error>
@@ -145,29 +144,12 @@ ThumbPlan planThumb(
 }
 
 /**
- * @brief Deletes a file written after quit closed the cache.
- * @param path File just written.
- * @return True when the cache is closed and the file must not stay.
- */
-bool dropFileIfCachesClosed(const std::filesystem::path &path) {
-    if (!thumb::cachesClosed()) {
-        return false;
-    }
-    std::error_code error;
-    std::filesystem::remove(path, error); ///< A write that raced the quit must not survive.
-    return true;
-}
-
-/**
  * @brief Writes `bytes` to `path` when the file is absent or empty.
  * @param path Destination, including `thumbnail.jpg`.
  * @param bytes Image bytes already checked by the caller.
- * @return True when the file is non-empty afterwards. False when `bytes` is empty or quit closed the cache.
+ * @return True when the file is non-empty afterwards.
  */
 bool writeBytesIfMissing(const std::filesystem::path &path, const std::string &bytes) {
-    if (thumb::cachesClosed()) {
-        return false; ///< Quit already deleted the cache.
-    }
     if (fileHasBytes(path)) {
         return true;
     }
@@ -185,9 +167,6 @@ bool writeBytesIfMissing(const std::filesystem::path &path, const std::string &b
     }
     output.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
     output.close();
-    if (dropFileIfCachesClosed(path)) {
-        return false;
-    }
     return fileHasBytes(path);
 }
 
@@ -248,12 +227,6 @@ std::string toFileUrl(const std::filesystem::path &path) {
 
 namespace thumb {
 
-namespace {
-
-std::atomic<bool> caches_closed{false}; ///< Set before the folder is deleted.
-
-} // namespace
-
 std::filesystem::path thumbRoot() {
     const std::filesystem::path home = homeDirectory();
     if (home.empty()) {
@@ -261,24 +234,6 @@ std::filesystem::path thumbRoot() {
     }
     // Same directory as Shot Browser so both plugins share disk cache.
     return home / "xStudio" / "mikros_shotbrowser" / "thumbs";
-}
-
-bool cachesClosed() { return caches_closed.load(std::memory_order_acquire); }
-
-void closeAndClearThumbs() {
-    caches_closed.store(true, std::memory_order_release); ///< Block writes before the folder disappears.
-    const std::filesystem::path root = thumbRoot();
-    if (root.empty()) {
-        return;
-    }
-    std::error_code error;
-    std::filesystem::remove_all(root, error); ///< Same folder Shot Browser deletes on quit.
-    std::error_code still_there;
-    if (error && std::filesystem::exists(root, still_there)) {
-        log::error("cache clear " + root.string() + " " + error.message());
-        return;
-    }
-    log::info("cleared thumbnail cache");
 }
 
 } // namespace thumb

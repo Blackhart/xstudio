@@ -325,8 +325,6 @@ std::filesystem::path movieCachePath(std::int64_t projectId, std::int64_t versio
 
 /**
  * @brief Writes `bytes` to `path` when the file is not already there.
- *
- * A quit that has closed the caches writes nothing.
  * @param path Destination file.
  * @param bytes Movie body.
  * @return True when the file exists after the call.

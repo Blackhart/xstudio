@@ -68,11 +68,6 @@ class MikrosMediaDetails : public plugin::StandardPlugin {
         const utility::MediaReference &media_ref,
         const utility::JsonStore &colour_params) override;
 
-    /**
-     * @brief Deletes the shared thumbnail cache, then runs the plugin exit.
-     */
-    void on_exit() override;
-
     std::unique_ptr<MediaDetails> media_details_; ///< View model of the Details tab.
     std::unique_ptr<VersionNotes> version_notes_; ///< View model of the Notes tab.
 };

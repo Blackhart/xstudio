@@ -25,17 +25,6 @@ namespace thumb {
  */
 std::filesystem::path thumbRoot();
 
-/**
- * @brief True once quit has closed the shared thumbnail cache.
- * @return True when a writer must leave the cache untouched.
- */
-bool cachesClosed();
-
-/**
- * @brief Stops new thumbnail writes and deletes the shared thumbnail folder.
- */
-void closeAndClearThumbs();
-
 } // namespace thumb
 
 /**
