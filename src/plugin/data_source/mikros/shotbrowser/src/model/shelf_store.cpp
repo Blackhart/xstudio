@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 /**
  * @file model/shelf_store.cpp
- * @brief Preference-backed shelf list.
+ * @brief Preference-backed shelf list and one-shelf JSON files.
  */
 
 #include "model/shelf_store.hpp"
@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <exception>
+#include <fstream>
 
 namespace xstudio::mikros_shotbrowser {
 namespace {
@@ -161,6 +162,57 @@ bool ShelfStore::moveTo(const std::string &id, std::size_t toIndex) {
     shelves_.erase(from);
     shelves_.insert(shelves_.begin() + static_cast<std::ptrdiff_t>(dest), std::move(row));
     return true;
+}
+
+bool ShelfStore::exportShelf(const std::string &id, const std::string &path) const {
+    if (id.empty() || id == kAllShelfId || path.empty()) {
+        return false; ///< Global All and an empty path are not a user shelf file.
+    }
+    const std::optional<poco::Shelf> shelf = findById(id);
+    if (!shelf) {
+        return false; ///< Unknown id: nothing to give away.
+    }
+    nlohmann::json body = shelfToJson(*shelf);
+    body.erase("id"); ///< The recipient always creates a new shelf.
+    std::ofstream output(path, std::ios::trunc);
+    if (!output) {
+        return false; ///< The chosen path cannot be opened.
+    }
+    output << body.dump(2) << '\n';
+    return static_cast<bool>(output);
+}
+
+std::optional<poco::Shelf> ShelfStore::importShelf(const std::string &path) const {
+    if (path.empty()) {
+        return std::nullopt; ///< No file was chosen.
+    }
+    std::ifstream input(path);
+    if (!input) {
+        return std::nullopt; ///< Missing or unreadable file.
+    }
+    nlohmann::json entry;
+    try {
+        input >> entry;
+    } catch (const std::exception &) {
+        return std::nullopt; ///< Not JSON.
+    }
+    if (!entry.is_object() || !entry.contains("name") || !entry.at("name").is_string()) {
+        return std::nullopt; ///< A shared shelf needs a name.
+    }
+    if (!entry.contains("filters") || !entry.at("filters").is_object()) {
+        return std::nullopt; ///< Filters are the search the shelf carries.
+    }
+    if (entry.at("filters").contains("project")) {
+        return std::nullopt; ///< Project stays the panel selection, never a shelf term.
+    }
+    poco::Shelf shelf;
+    shelf.id = "new"; ///< upsert assigns a fresh uuid so the file never replaces a shelf.
+    shelf.name = entry.at("name").get<std::string>();
+    if (shelf.name.empty()) {
+        return std::nullopt; ///< A blank label cannot be shown in the user list.
+    }
+    shelf.filters = entry.at("filters");
+    return shelf;
 }
 
 std::optional<poco::Shelf> ShelfStore::findById(const std::string &id) const {

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 /**
  * @file model/shelf_store.hpp
- * @brief In-memory user shelves loaded and saved through preferences.
+ * @brief In-memory user shelves, preferences, and one-shelf JSON files.
  */
 #pragma once
 
@@ -18,7 +18,6 @@ namespace xstudio::mikros_shotbrowser {
 /**
  * @brief User shelves persisted under the shotbrowser preference path.
  *
- * The virtual All shelf is not stored. Studio shelves are out of scope.
  */
 class ShelfStore {
   public:
@@ -85,6 +84,21 @@ class ShelfStore {
      * @return The shelf, or empty when missing.
      */
     std::optional<poco::Shelf> findById(const std::string &id) const;
+
+    /**
+     * @brief Writes one user shelf to a JSON file.
+     * @param id User shelf id. `"all"` and an unknown id are ignored.
+     * @param path Destination path.
+     * @return False when the shelf is missing or the file cannot be opened.
+     */
+    bool exportShelf(const std::string &id, const std::string &path) const;
+
+    /**
+     * @brief Reads one shelf file.
+     * @param path Source path.
+     * @return Shelf with id `"new"`, or empty when the file is unreadable or the object is invalid.
+     */
+    std::optional<poco::Shelf> importShelf(const std::string &path) const;
 
     /**
      * @brief Id of the shelf currently selected in the list.

@@ -84,6 +84,7 @@ qt_add_qml_module(${PROJECT_NAME}
 		view/AssetList.qml
 		view/ShelfList.qml
 		view/ShelfEditPopup.qml
+		view/ShelfMenu.qml
 		view/VersionList.qml
 		view/VersionCard.qml
 		view/PlaylistTree.qml

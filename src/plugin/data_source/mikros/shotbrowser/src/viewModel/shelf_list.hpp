@@ -19,8 +19,8 @@ namespace xstudio::mikros_shotbrowser {
  * @brief View model of the named multi-entity searches (shelves).
  *
  * Publishes a JSON tree for Studio / User. Selection writes the filters into
- * the DAL and emits `onShelfSelected`. Upsert and remove persist through
- * `ShelfStore`.
+ * the DAL and emits `onShelfSelected`. Upsert, remove, and import persist
+ * through `ShelfStore`. Export writes one user shelf to a JSON file.
  */
 class ShelfList : public QObject {
     Q_OBJECT
@@ -33,7 +33,7 @@ class ShelfList : public QObject {
     explicit ShelfList(plugin::StandardPlugin &panel);
 
     /**
-     * @brief Applies selection, upsert, or remove.
+     * @brief Applies selection, upsert, remove, move, export, or import.
      * @param attr_uuid Attribute the panel changed.
      * @param role Role that changed. Only Value is a request.
      */
@@ -64,7 +64,7 @@ class ShelfList : public QObject {
 
   private:
     /**
-     * @brief Publishes Shelves, SelectedShelf, ShelfFields, UpsertShelf, RemoveShelf, MoveShelf.
+     * @brief Publishes Shelves, SelectedShelf, ShelfFields, UpsertShelf, RemoveShelf, MoveShelf, ExportShelf, and ImportShelf.
      * @param panel Panel actor that owns the attributes.
      */
     void initQmlAttributes(plugin::StandardPlugin &panel);
@@ -101,6 +101,19 @@ class ShelfList : public QObject {
     void moveFromJson(const nlohmann::json &payload);
 
     /**
+     * @brief Writes one user shelf to a JSON file.
+     * @param shelfId User shelf id. `"all"` is ignored.
+     * @param path Destination path chosen in the file dialog.
+     */
+    void exportShelf(const std::string &shelfId, const std::string &path);
+
+    /**
+     * @brief Reads one shelf file and appends it as a new user shelf.
+     * @param path Source path chosen in the file dialog.
+     */
+    void importShelf(const std::string &path);
+
+    /**
      * @brief Publishes filterable fields for every entity except project.
      */
     void publishShelfFields();
@@ -113,6 +126,8 @@ class ShelfList : public QObject {
     module::JsonAttribute *upsert_shelf_ = nullptr;   ///< Write a shelf object to create/update.
     module::StringAttribute *remove_shelf_ = nullptr; ///< Write an id to delete.
     module::JsonAttribute *move_shelf_ = nullptr;     ///< Write {id, toIndex} to reorder.
+    module::JsonAttribute *export_shelf_ = nullptr;   ///< Write {id, path} to export one user shelf.
+    module::StringAttribute *import_shelf_ = nullptr; ///< Write a path to import one shelf file.
 };
 
 } // namespace xstudio::mikros_shotbrowser

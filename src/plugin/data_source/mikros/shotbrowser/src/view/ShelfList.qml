@@ -212,6 +212,10 @@ Item {
         }
     }
 
+    ShelfMenu {
+        id: shelfMenu
+    }
+
     NameColumn {
         anchors.fill: parent
         title: ""
@@ -394,6 +398,20 @@ Item {
             HoverHandler {
                 id: rowHover
                 enabled: line.isShelf || (line.isHeader && line.showAdd)
+            }
+
+            // Right click only. Left click still selects, edits, and reorders.
+            MouseArea {
+                anchors.fill: parent
+                z: 4
+                acceptedButtons: Qt.RightButton
+                enabled: (line.isShelf && line.editable) || (line.isHeader && line.showAdd)
+                onClicked: function(mouse) {
+                    if (line.isShelf && line.editable)
+                        shelfMenu.showExport(line.shelfId, line, mouse.x, mouse.y)
+                    else if (line.isHeader && line.showAdd)
+                        shelfMenu.showImport(line, mouse.x, mouse.y)
+                }
             }
         }
     }

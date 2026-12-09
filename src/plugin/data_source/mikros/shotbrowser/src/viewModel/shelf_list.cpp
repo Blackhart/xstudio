@@ -11,6 +11,8 @@
 
 #include "pms/expr_json.hpp"
 
+#include <QUrl>
+
 #include <exception>
 #include <map>
 #include <memory>
@@ -42,6 +44,22 @@ nlohmann::json shelfRowJson(const poco::Shelf &shelf, const char *section) {
  * @return Map for setActiveShelf. Empty when filters is empty/null.
  * @throw std::exception When a tree fails exprFromJson.
  */
+/**
+ * @brief Turns a file-dialog URL into a filesystem path.
+ * @param raw `file://` URL or a path that is already local.
+ * @return Local path. Empty when `raw` is empty.
+ */
+std::string localPath(const std::string &raw) {
+    if (raw.empty()) {
+        return {};
+    }
+    const QUrl url(QString::fromStdString(raw));
+    if (url.isLocalFile()) {
+        return url.toLocalFile().toStdString(); ///< file:// from the dialog.
+    }
+    return raw; ///< Already a local path.
+}
+
 std::map<std::string, std::shared_ptr<const pms::ExprNode>> filtersFromJson(
     const nlohmann::json &filters) {
     std::map<std::string, std::shared_ptr<const pms::ExprNode>> out;
@@ -82,6 +100,11 @@ void ShelfList::initQmlAttributes(plugin::StandardPlugin &panel) {
     remove_shelf_->expose_in_ui_attrs_group(kAttrsGroup);
     move_shelf_ = panel.add_json_attribute("MoveShelf", "MoveShelf", nlohmann::json::object());
     move_shelf_->expose_in_ui_attrs_group(kAttrsGroup);
+    export_shelf_ =
+        panel.add_json_attribute("ExportShelf", "ExportShelf", nlohmann::json::object());
+    export_shelf_->expose_in_ui_attrs_group(kAttrsGroup);
+    import_shelf_ = panel.add_string_attribute("ImportShelf", "ImportShelf", "");
+    import_shelf_->expose_in_ui_attrs_group(kAttrsGroup);
 }
 
 void ShelfList::publishShelves() {
@@ -221,6 +244,31 @@ void ShelfList::moveShelf(const std::string &shelfId, std::size_t toIndex) {
     publishShelves();
 }
 
+void ShelfList::exportShelf(const std::string &shelfId, const std::string &path) {
+    const std::string file = localPath(path); ///< Dialog URLs become a filesystem path.
+    if (shelfId.empty() || file.empty() || !store_.exportShelf(shelfId, file)) {
+        return; ///< Missing shelf or unwritable path: the list stays as it is.
+    }
+    log::info("ui export shelf id=" + shelfId + " path=" + log::quoted(file));
+}
+
+void ShelfList::importShelf(const std::string &path) {
+    const std::string file = localPath(path); ///< Dialog URLs become a filesystem path.
+    std::optional<poco::Shelf> shelf = store_.importShelf(file);
+    if (!shelf) {
+        return; ///< Unreadable file: the user list stays as it is.
+    }
+    try {
+        (void)filtersFromJson(shelf->filters); ///< Same rejection as a save from the editor.
+    } catch (const std::exception &) {
+        return; ///< Illegal filter tree: do not add the shelf.
+    }
+    const std::string savedId = store_.upsert(std::move(*shelf)); ///< New id, so a shared file never replaces a shelf.
+    store_.save(panel_); ///< Keep the new shelf with the other user shelves.
+    publishShelves(); ///< The user section shows the imported shelf.
+    log::info("ui import shelf id=" + savedId + " path=" + log::quoted(file));
+}
+
 void ShelfList::moveFromJson(const nlohmann::json &payload) {
     if (!payload.is_object()) {
         return;
@@ -257,6 +305,27 @@ void ShelfList::attribute_changed(const utility::Uuid &attr_uuid, int role) {
     if (move_shelf_ && attr_uuid == move_shelf_->uuid()) {
         moveFromJson(move_shelf_->value());
         move_shelf_->set_value(utility::JsonStore(nlohmann::json::object()));
+        return;
+    }
+    if (export_shelf_ && attr_uuid == export_shelf_->uuid()) {
+        const nlohmann::json payload = export_shelf_->value();
+        export_shelf_->set_value(utility::JsonStore(nlohmann::json::object())); ///< Clear so the same path can export again.
+        if (!payload.is_object()) {
+            return;
+        }
+        const std::string id = payload.value("id", std::string());
+        const std::string path = payload.value("path", std::string());
+        if (!id.empty() && !path.empty()) {
+            exportShelf(id, path);
+        }
+        return;
+    }
+    if (import_shelf_ && attr_uuid == import_shelf_->uuid()) {
+        const std::string path = import_shelf_->value();
+        import_shelf_->set_value(""); ///< Clear so the same file can import again.
+        if (!path.empty()) {
+            importShelf(path);
+        }
     }
 }
 
