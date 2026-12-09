@@ -154,12 +154,29 @@ ThumbPlan planThumb(
 }
 
 /**
+ * @brief Deletes a file written after quit closed the caches.
+ * @param path File just written.
+ * @return True when the caches are closed and the file must not stay.
+ */
+bool dropFileIfCachesClosed(const std::filesystem::path &path) {
+    if (!cachesClosed()) {
+        return false;
+    }
+    std::error_code error;
+    std::filesystem::remove(path, error); ///< A write that raced the quit must not survive.
+    return true;
+}
+
+/**
  * @brief Writes `bytes` to `path` when the file is absent or empty.
  * @param path Destination, including `thumbnail.jpg`.
  * @param bytes Image bytes already checked by the caller.
- * @return True when the file is non-empty afterwards. False when `bytes` is empty.
+ * @return True when the file is non-empty afterwards. False when `bytes` is empty or quit closed the cache.
  */
 bool writeBytesIfMissing(const std::filesystem::path &path, const std::string &bytes) {
+    if (cachesClosed()) {
+        return false; ///< Quit already deleted the cache.
+    }
     if (fileHasBytes(path)) {
         return true; ///< Another page already stored this version.
     }
@@ -177,6 +194,9 @@ bool writeBytesIfMissing(const std::filesystem::path &path, const std::string &b
     }
     output.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
     output.close();
+    if (dropFileIfCachesClosed(path)) {
+        return false;
+    }
     return fileHasBytes(path);
 }
 

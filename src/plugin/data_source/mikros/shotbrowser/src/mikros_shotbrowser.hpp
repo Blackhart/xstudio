@@ -52,6 +52,11 @@ class MikrosShotBrowser : public plugin::StandardPlugin {
      */
     void joinPreviewFocusEvents();
 
+    /**
+     * @brief Deletes the thumbnail and movie caches, then runs the plugin exit.
+     */
+    void on_exit() override;
+
     std::unique_ptr<ShotBrowser> shot_browser_; ///< Tabs, screens, and their signals.
 };
 

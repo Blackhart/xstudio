@@ -138,6 +138,11 @@ MikrosShotBrowser::MikrosShotBrowser(
 
 MikrosShotBrowser::~MikrosShotBrowser() = default;
 
+void MikrosShotBrowser::on_exit() {
+    thumb::closeAndClearCaches(); ///< Session caches must not outlive xSTUDIO.
+    StandardPlugin::on_exit();
+}
+
 void MikrosShotBrowser::attribute_changed(
     const utility::Uuid &attr_uuid, const int role) {
     if (role != module::Attribute::Value) {

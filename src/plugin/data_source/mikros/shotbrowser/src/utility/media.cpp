@@ -159,17 +159,34 @@ std::string sequenceSpec(const std::string &path, const std::string &frameRange)
 }
 
 std::filesystem::path movieCachePath(std::int64_t projectId, std::int64_t versionId) {
-    const std::filesystem::path home = thumb::homeDirectory();
-    if (home.empty()) {
+    const std::filesystem::path root = thumb::movieRoot();
+    if (root.empty()) {
         return {};
     }
-    return home / "xStudio" / "mikros_shotbrowser" / "movies" / std::to_string(projectId) /
-           std::to_string(versionId) / "movie.mp4";
+    return root / std::to_string(projectId) / std::to_string(versionId) / "movie.mp4";
 }
 
-bool writeMovie(const std::filesystem::path &path, const std::string &bytes) {
-    if (path.empty() || bytes.empty()) {
+namespace {
+
+/**
+ * @brief Deletes a movie written after quit closed the caches.
+ * @param path File just written.
+ * @return True when the caches are closed and the file must not stay.
+ */
+bool dropMovieIfCachesClosed(const std::filesystem::path &path) {
+    if (!thumb::cachesClosed()) {
         return false;
+    }
+    std::error_code error;
+    std::filesystem::remove(path, error); ///< A write that raced the quit must not survive.
+    return true;
+}
+
+} // namespace
+
+bool writeMovie(const std::filesystem::path &path, const std::string &bytes) {
+    if (path.empty() || bytes.empty() || thumb::cachesClosed()) {
+        return false; ///< Quit already deleted the cache.
     }
     if (regularFile(path.string())) {
         return true;
@@ -185,6 +202,9 @@ bool writeMovie(const std::filesystem::path &path, const std::string &bytes) {
     }
     output.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
     output.close();
+    if (dropMovieIfCachesClosed(path)) {
+        return false;
+    }
     return regularFile(path.string());
 }
 
