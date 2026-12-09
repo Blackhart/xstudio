@@ -209,9 +209,6 @@ void PlaylistTree::attribute_changed(const utility::Uuid &attr_uuid, int role) {
         open_playlist(open_playlist_->value()); ///< This write only. The following JSON must not replay it.
         return;
     }
-    if (deferToUi([this, attr_uuid, role]() { attribute_changed(attr_uuid, role); })) {
-        return; ///< The actor thread must not emit model signals.
-    }
     if (role != module::Attribute::Value) {
         return;
     }
@@ -314,9 +311,6 @@ std::shared_ptr<const pms::ExprNode> playlistShelfWhere() {
 } // namespace
 
 void PlaylistTree::loadPlaylistListAsync() {
-    if (deferToUi([this]() { loadPlaylistListAsync(); })) {
-        return; ///< The cursor and the request id move with the model.
-    }
     if (!checkResultViewIsPlaylist() || dal::selectedProject() == -1) {
         return; ///< Versions is showing, or no project is selected. Leave whatever clearPlaylists emptied.
     }
@@ -344,9 +338,6 @@ void PlaylistTree::loadPlaylistListAsync() {
 }
 
 void PlaylistTree::loadPlaylistsFromNameOrIdAsync(const std::string &text) {
-    if (deferToUi([this, text]() { loadPlaylistsFromNameOrIdAsync(text); })) {
-        return; ///< The search text is read again when the first page is built.
-    }
     // Empty text clears the filter and reloads.
     trace::info("ui search playlists text=" + trace::quoted(text));
     search_query_ = text; ///< Empty clears the filter; the DAL trims before Where.
@@ -354,9 +345,6 @@ void PlaylistTree::loadPlaylistsFromNameOrIdAsync(const std::string &text) {
 }
 
 void PlaylistTree::loadMorePlaylistsAsync() {
-    if (deferToUi([this]() { loadMorePlaylistsAsync(); })) {
-        return; ///< `more_incoming_` is the latch the next page clears.
-    }
     if (dal::selectedProject() == -1 || !next_cursor_ || more_incoming_) {
         return; ///< Nothing left to fetch, or a more-page is already on the way.
     }
@@ -373,19 +361,45 @@ void PlaylistTree::loadMorePlaylistsAsync() {
 }
 
 void PlaylistTree::clearPlaylists() {
-    if (deferToUi([this]() { clearPlaylists(); })) {
-        return; ///< Reset runs where the TreeView can drop its rows immediately.
-    }
     ++(*playlist_request_id_); ///< Drop pages that still belong to the previous project.
     next_cursor_.reset();
     more_incoming_ = false;
+    clearFooterValue();
+    clearPlaylistsLoadedFlag();
+    clearExpanded();
+    removePlaylistCards();
+}
+
+void PlaylistTree::removePlaylistCards() {
+    if (deferToUi([this]() { removePlaylistCards(); })) {
+        return; ///< The TreeView drops its rows on the UI thread.
+    }
     uploaded_movie_by_id_.clear();
     rows_.beginReset(); ///< Drop every header and version before the vector is empty.
     nodes_.clear();
     rows_.endReset();
-    clearFooterValue();
-    clearPlaylistsLoadedFlag();
-    clearExpanded();
+}
+
+void PlaylistTree::removePlaylistCards(std::int64_t playlistId) {
+    if (deferToUi([this, playlistId]() { removePlaylistCards(playlistId); })) {
+        return; ///< The TreeView drops these version rows on the UI thread.
+    }
+    const int index = findPlaylistIndex(playlistId);
+    if (index < 0) {
+        return; ///< The playlist left the list before its versions were cleared.
+    }
+    PlaylistNode &node = nodes_[static_cast<std::size_t>(index)];
+    if (!node.versions.empty()) {
+        const QModelIndex parent = rows_.playlistIndex(index);
+        const int last = static_cast<int>(node.versions.size()) - 1;
+        rows_.beginRemove(parent, 0, last); ///< The first page replaces this playlist's versions.
+        node.versions.clear();
+        node.elements.clear();
+        rows_.endRemove();
+        return;
+    }
+    node.versions.clear();
+    node.elements.clear();
 }
 
 void PlaylistTree::clearPlaylistsLoadedFlag() {
@@ -411,9 +425,6 @@ void PlaylistTree::loadVersionsForPlaylistAsync(std::int64_t playlistId) {
 }
 
 void PlaylistTree::reloadExpanded() {
-    if (deferToUi([this]() { reloadExpanded(); })) {
-        return; ///< The open playlist is read from the tree on the UI thread.
-    }
     if (!checkResultViewIsPlaylist() || dal::selectedProject() == -1 || !expanded_) {
         return; ///< Versions does not reload a playlist.
     }
@@ -510,20 +521,19 @@ void PlaylistTree::insertPlaylist(PlaylistNode node) {
 }
 
 void PlaylistTree::setPlaylistOpen(const QString &name, bool open) {
-    if (deferToUi([this, name, open]() { setPlaylistOpen(name, open); })) {
-        return; ///< The open flag is a role the TreeView reads on the UI thread.
-    }
     const std::string text = name.toStdString();
     const int index = findPlaylistIndexByName(text);
     if (index < 0 || !expanded_) {
         return;
     }
-    PlaylistNode &node = nodes_[static_cast<std::size_t>(index)];
-    if (node.open == open) {
+    if (nodes_[static_cast<std::size_t>(index)].open == open) {
         return;
     }
-    node.open = open; ///< The next reset expands this row again.
-    rows_.notifyIndex(rows_.playlistIndex(index), {PlaylistRowsModel::OpenRole});
+    PlaylistCardUpdate update;
+    update.kind = PlaylistCardUpdate::Kind::Open;
+    update.name = text;
+    update.open = open;
+    updatePlaylistCards(update);
     if (!open) {
         if (expanded_->value() == text) {
             expanded_->set_value("", false); ///< Closing must not start another version load.
@@ -543,18 +553,31 @@ bool PlaylistTree::isPlaylistOpen(int playlistIndex) const {
 void PlaylistTree::updatePlaylistList(
     std::uint64_t requestId, bool append, const utility::JsonStore &payload) {
     if (requestId != playlist_request_id_->load()) {
-        trace::drop("playlist_tree", requestId);
+        trace::drop("playlist_tree", requestId); ///< clearPlaylists bumped the id on selection change.
         return;
     }
     more_incoming_ = false; ///< This page arrived; another more-request may start.
-    const utility::JsonStore rowsJson =
-        payload.contains("rows") ? utility::JsonStore(payload.at("rows")) : payload;
     if (payload.contains("next_cursor") && payload.at("next_cursor").is_string()) {
         next_cursor_ = payload.at("next_cursor").get<std::string>();
     } else {
         next_cursor_.reset(); ///< Last page, or a payload without a continuation.
     }
-    const std::vector<poco::Playlist> rows = rowsFromJson<poco::Playlist>(rowsJson);
+    const utility::JsonStore rowsJson =
+        payload.contains("rows") ? utility::JsonStore(payload.at("rows")) : payload;
+    addPlaylistCards(rowsFromJson<poco::Playlist>(rowsJson), append, requestId);
+}
+
+void PlaylistTree::addPlaylistCards(
+    std::vector<poco::Playlist> rows, bool append, std::uint64_t requestId) {
+    if (deferToUi([this, rows, append, requestId]() {
+            addPlaylistCards(rows, append, requestId);
+        })) {
+        return; ///< The TreeView inserts these playlists on the UI thread.
+    }
+    if (requestId != playlist_request_id_->load()) {
+        trace::drop("playlist_tree", requestId); ///< clearPlaylists bumped the id before this page was shown.
+        return;
+    }
     if (!append) {
         std::vector<PlaylistNode> previous = std::move(nodes_);
         std::vector<PlaylistNode> next;
@@ -597,38 +620,35 @@ void PlaylistTree::updatePlaylistList(
 
 void PlaylistTree::updateVersionsForPlaylist(
     std::int64_t playlistId, bool append, const utility::JsonStore &payload) {
+    const std::vector<poco::VersionListElement> rows =
+        rowsFromJson<poco::VersionListElement>(payload);
+    if (!append) {
+        removePlaylistCards(playlistId); ///< The first page replaces the versions already stored.
+    }
+    addPlaylistCards(playlistId, rows);
+    schedulePlaylistThumbs(rows); ///< Thumbs do not wait for the insert.
+    schedulePlaylistTranscoded(rows);
+    stampPlaylistThumbs(); ///< A file stored earlier can show with this page.
+}
+
+void PlaylistTree::addPlaylistCards(
+    std::int64_t playlistId, std::vector<poco::VersionListElement> rows) {
+    if (deferToUi([this, playlistId, rows]() { addPlaylistCards(playlistId, rows); })) {
+        return; ///< The TreeView inserts these versions on the UI thread.
+    }
     const int index = findPlaylistIndex(playlistId);
     if (index < 0) {
         return; ///< The playlist left the list before this page arrived.
     }
     PlaylistNode &node = nodes_[static_cast<std::size_t>(index)];
-    const std::vector<poco::VersionListElement> rows =
-        rowsFromJson<poco::VersionListElement>(payload);
-    if (!append) {
-        if (!node.versions.empty()) {
-            const QModelIndex parent = rows_.playlistIndex(index);
-            const int last = static_cast<int>(node.versions.size()) - 1;
-            rows_.beginRemove(parent, 0, last); ///< The first page replaces this playlist's versions.
-            node.versions.clear();
-            node.elements.clear();
-            rows_.endRemove();
-        } else {
-            node.versions.clear();
-            node.elements.clear();
-        }
-    }
     const std::size_t oldCount = node.elements.size();
     node.elements.insert(node.elements.end(), rows.begin(), rows.end());
     const std::vector<std::string> labels = buildUniqueLabels(node.elements);
-    for (std::size_t cardIndex = 0; cardIndex < oldCount; ++cardIndex) {
-        VersionCard &card = node.versions[cardIndex];
-        if (card.name() == labels[cardIndex]) {
-            continue;
-        }
-        card.setLabel(labels[cardIndex]); ///< A repeated name gains its id once the new page arrives.
-        rows_.notifyIndex(
-            rows_.versionIndex(index, static_cast<int>(cardIndex)), {PlaylistRowsModel::NameRole});
-    }
+    PlaylistCardUpdate labelUpdate;
+    labelUpdate.kind = PlaylistCardUpdate::Kind::Labels;
+    labelUpdate.playlistId = playlistId;
+    labelUpdate.labels = labels;
+    updatePlaylistCards(labelUpdate); ///< A repeated name gains its id on the cards already stored.
     const std::int64_t projectId = dal::selectedProject();
     std::vector<VersionCard> added;
     added.reserve(node.elements.size() - oldCount);
@@ -653,27 +673,90 @@ void PlaylistTree::updateVersionsForPlaylist(
         const int last = first + static_cast<int>(added.size()) - 1;
         rows_.beginInsert(rows_.playlistIndex(index), first, last); ///< Keep link order from the catalog pages.
         node.versions.insert(
-            node.versions.end(), std::make_move_iterator(added.begin()), std::make_move_iterator(added.end()));
+            node.versions.end(),
+            std::make_move_iterator(added.begin()),
+            std::make_move_iterator(added.end()));
         rows_.endInsert();
     }
     if (rows.size() < dal::readPageLimit()) {
         node.versions_loaded = true; ///< A short page is the last page.
     }
-    schedulePlaylistThumbs(rows);
-    schedulePlaylistTranscoded(rows);
-    stampPlaylistThumbs(); ///< A file stored earlier can show with this page.
 }
 
-void PlaylistTree::stampPlaylistThumbs() {
-    if (dal::selectedProject() == -1) {
+void PlaylistTree::updatePlaylistCards(const PlaylistCardUpdate &update) {
+    if (deferToUi([this, update]() { updatePlaylistCards(update); })) {
+        return; ///< The TreeView reads the new field on the UI thread.
+    }
+    if (update.kind == PlaylistCardUpdate::Kind::Open) {
+        const int index = findPlaylistIndexByName(update.name);
+        if (index < 0) {
+            return;
+        }
+        PlaylistNode &node = nodes_[static_cast<std::size_t>(index)];
+        if (node.open == update.open) {
+            return;
+        }
+        node.open = update.open; ///< The next reset expands this row again.
+        rows_.notifyIndex(rows_.playlistIndex(index), {PlaylistRowsModel::OpenRole});
         return;
     }
-    const std::int64_t projectId = dal::selectedProject();
+    if (update.kind == PlaylistCardUpdate::Kind::Labels) {
+        const int index = findPlaylistIndex(update.playlistId);
+        if (index < 0) {
+            return;
+        }
+        PlaylistNode &node = nodes_[static_cast<std::size_t>(index)];
+        const std::size_t count = std::min(node.versions.size(), update.labels.size());
+        for (std::size_t cardIndex = 0; cardIndex < count; ++cardIndex) {
+            VersionCard &card = node.versions[cardIndex];
+            if (card.name() == update.labels[cardIndex]) {
+                continue;
+            }
+            card.setLabel(update.labels[cardIndex]); ///< A repeated name gains its id once the new page arrives.
+            rows_.notifyIndex(
+                rows_.versionIndex(index, static_cast<int>(cardIndex)),
+                {PlaylistRowsModel::NameRole});
+        }
+        return;
+    }
+    if (update.kind == PlaylistCardUpdate::Kind::Movies) {
+        bool changed = false;
+        for (const auto &[id, uploaded] : update.movies) {
+            if (uploaded.empty()) {
+                continue;
+            }
+            uploaded_movie_by_id_[id] = uploaded;
+            changed = true;
+        }
+        if (!changed) {
+            return;
+        }
+        for (int index = 0; index < static_cast<int>(nodes_.size()); ++index) {
+            PlaylistNode &node = nodes_[static_cast<std::size_t>(index)];
+            for (int version = 0; version < static_cast<int>(node.versions.size()); ++version) {
+                VersionCard &card = node.versions[static_cast<std::size_t>(version)];
+                const auto found = uploaded_movie_by_id_.find(card.id());
+                if (found == uploaded_movie_by_id_.end() || card.uploadedMovie() == found->second) {
+                    continue;
+                }
+                poco::VersionTranscodedMedia media;
+                media.id = card.id();
+                media.uploaded_movie = found->second;
+                card.setTranscoded(media);
+                rows_.notifyIndex(
+                    rows_.versionIndex(index, version), {PlaylistRowsModel::UploadedMovieRole});
+            }
+        }
+        return;
+    }
+    if (update.projectId == -1) {
+        return;
+    }
     for (int index = 0; index < static_cast<int>(nodes_.size()); ++index) {
         PlaylistNode &node = nodes_[static_cast<std::size_t>(index)];
         for (int version = 0; version < static_cast<int>(node.versions.size()); ++version) {
             VersionCard &card = node.versions[static_cast<std::size_t>(version)];
-            const std::string image = thumbFor(projectId, card.id());
+            const std::string image = thumbFor(update.projectId, card.id());
             if (card.image() == image) {
                 continue;
             }
@@ -681,6 +764,16 @@ void PlaylistTree::stampPlaylistThumbs() {
             rows_.notifyIndex(rows_.versionIndex(index, version), {PlaylistRowsModel::ImageRole});
         }
     }
+}
+
+void PlaylistTree::stampPlaylistThumbs() {
+    if (dal::selectedProject() == -1) {
+        return;
+    }
+    PlaylistCardUpdate update;
+    update.kind = PlaylistCardUpdate::Kind::Images;
+    update.projectId = dal::selectedProject();
+    updatePlaylistCards(update);
 }
 
 void PlaylistTree::schedulePlaylistThumbs(const std::vector<poco::VersionListElement> &rows) {
@@ -750,38 +843,22 @@ void PlaylistTree::applyPlaylistTranscoded(const utility::JsonStore &payload) {
     if (!payload.is_array() || payload.empty()) {
         return;
     }
-    bool changed = false;
+    PlaylistCardUpdate update;
+    update.kind = PlaylistCardUpdate::Kind::Movies;
     for (const auto &entry : payload) {
         if (!entry.contains("versionId") || !entry.contains("uploadedMovie")) {
             continue;
         }
-        const std::int64_t id = entry["versionId"].get<std::int64_t>();
         const std::string uploaded = entry["uploadedMovie"].get<std::string>();
         if (uploaded.empty()) {
             continue;
         }
-        uploaded_movie_by_id_[id] = uploaded;
-        changed = true;
+        update.movies.emplace_back(entry["versionId"].get<std::int64_t>(), uploaded);
     }
-    if (!changed) {
+    if (update.movies.empty()) {
         return;
     }
-    for (int index = 0; index < static_cast<int>(nodes_.size()); ++index) {
-        PlaylistNode &node = nodes_[static_cast<std::size_t>(index)];
-        for (int version = 0; version < static_cast<int>(node.versions.size()); ++version) {
-            VersionCard &card = node.versions[static_cast<std::size_t>(version)];
-            const auto found = uploaded_movie_by_id_.find(card.id());
-            if (found == uploaded_movie_by_id_.end() || card.uploadedMovie() == found->second) {
-                continue;
-            }
-            poco::VersionTranscodedMedia media;
-            media.id = card.id();
-            media.uploaded_movie = found->second;
-            card.setTranscoded(media);
-            rows_.notifyIndex(
-                rows_.versionIndex(index, version), {PlaylistRowsModel::UploadedMovieRole});
-        }
-    }
+    updatePlaylistCards(update);
 }
 
 // ---------------------------------------------------------------------------
@@ -796,35 +873,29 @@ caf::message_handler PlaylistTree::message_handler_extensions() {
                      bool append,
                      std::int64_t playlistId,
                      const utility::JsonStore &payload) {
-        auto applyOnUi = [this, requestId, catalog, projectId, append, playlistId, payload]() {
-            if (dal::selectedProject() != projectId) {
-                trace::drop(catalog.c_str(), requestId); ///< The user picked another project.
-                return;
-            }
-            if (catalog == "playlist_count") {
-                updatePlaylistFooter(requestId, payload);
-                return;
-            }
-            if (catalog == "playlist_tree") {
-                updatePlaylistList(requestId, append, payload);
-                return;
-            }
-            if (catalog == "playlist_version_thumbs") {
-                rememberThumbs(projectId, payload); ///< Cards can reuse these URLs via thumbFor.
-                stampPlaylistThumbs();
-                return;
-            }
-            if (catalog == "playlist_version_transcoded") {
-                applyPlaylistTranscoded(payload);
-                return;
-            }
-            updateVersionsForPlaylist(
-                playlistId, append, payload); ///< Version pages are not dropped when the name id moves.
-        };
-        if (deferToUi(applyOnUi)) {
-            return; ///< Pages arrive on the actor. The TreeView applies them on the UI thread.
+        if (dal::selectedProject() != projectId) {
+            trace::drop(catalog.c_str(), requestId); ///< The user picked another project.
+            return;
         }
-        applyOnUi();
+        if (catalog == "playlist_count") {
+            updatePlaylistFooter(requestId, payload);
+            return;
+        }
+        if (catalog == "playlist_tree") {
+            updatePlaylistList(requestId, append, payload);
+            return;
+        }
+        if (catalog == "playlist_version_thumbs") {
+            rememberThumbs(projectId, payload); ///< Cards can reuse these URLs via thumbFor.
+            stampPlaylistThumbs();
+            return;
+        }
+        if (catalog == "playlist_version_transcoded") {
+            applyPlaylistTranscoded(payload);
+            return;
+        }
+        updateVersionsForPlaylist(
+            playlistId, append, payload); ///< Version pages are not dropped when the name id moves.
     };
     caf::detail::behavior_impl::pointer handler =
         caf::make_counted<PlaylistPageHandler>(std::move(apply));

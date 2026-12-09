@@ -22,6 +22,7 @@ using namespace xstudio;
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace xstudio::mikros_shotbrowser {
@@ -79,8 +80,9 @@ class VersionList : public QObject {
     /**
      * @brief Clears the cards and resets the list model.
      *
-     * The panel calls this before a reload, when the project changes, or when the playlist tab is showing.
-     * Does not clear `search_query_`.
+     * The request id, the cursor, and `more_incoming_` move on the caller thread.
+     * The empty list is posted afterwards. The panel calls this before a reload, when
+     * the project changes, or when the playlist tab is showing. Does not clear `search_query_`.
      */
     void clearVersions();
 
@@ -94,8 +96,10 @@ class VersionList : public QObject {
      * @brief Starts a load-more, a search, or an open when QML writes the matching attribute.
      *
      * `LoadMoreVersions` starts the next page. `VersionSearch` clears then reloads
-     * with the name-or-id filter. `OpenVersion` and `PreviewVersion` pass the value
-     * of that write to the UI thread. Other attributes are ignored.
+     * with the name-or-id filter. `OpenVersion` calls `open_version` with the value
+     * of that write. `PreviewVersion` calls `preview_version` the same way.
+     * Other attributes are ignored. The card list changes only through
+     * `addVersionCards`, `updateVersionCards`, and `removeVersionCards`.
      * @param attr_uuid Attribute the panel changed.
      * @param role Role that changed. Only Value is a request.
      */
@@ -109,12 +113,16 @@ class VersionList : public QObject {
 
     /**
      * @brief Parses a QML JSON open request, merges card paths, and calls `open_version`.
+     *
+     * `text` is the value of that attribute write.
      * @param text Attribute value: versionId, name, playlistName, frameRange.
      */
     void open_version(const std::string &text);
 
     /**
      * @brief Parses a QML JSON preview request, merges card paths, and calls `preview_version`.
+     *
+     * `text` is the value of that attribute write.
      * @param text Attribute value: versionId, name, frameRange.
      */
     void preview_version(const std::string &text);
@@ -138,7 +146,41 @@ class VersionList : public QObject {
     void initQmlAttributes(plugin::StandardPlugin &panel);
 
     /**
-     * @brief Drops a stale page, otherwise merges new versions by id and inserts them.
+     * @brief Which field `updateVersionCards` writes.
+     */
+    enum class VersionCardField { Image, UploadedMovie };
+
+    /**
+     * @brief Inserts cards that are not already in the list.
+     *
+     * Runs on the UI thread. Skips a version id already stored. Drops the page when
+     * `requestId` is no longer current.
+     * @param rows Page rows from the worker.
+     * @param requestId Generation carried by the catalog mail.
+     */
+    void addVersionCards(std::vector<poco::VersionListElement> rows, std::uint64_t requestId);
+
+    /**
+     * @brief Writes one field on the matching cards and notifies those rows.
+     *
+     * Runs on the UI thread. An unknown id is skipped.
+     * @param changes Version id and the new field value.
+     * @param field Image or signed movie.
+     */
+    void updateVersionCards(
+        std::vector<std::pair<std::int64_t, std::string>> changes, VersionCardField field);
+
+    /**
+     * @brief Drops every version card where the ListView is listening.
+     *
+     * Runs on the UI thread.
+     */
+    void removeVersionCards();
+
+    /**
+     * @brief Stores the continuation cursor, then adds the page cards.
+     *
+     * Drops a stale page before the cursor moves. Does not touch `versions_`.
      * @param requestId Generation carried by the catalog mail.
      * @param append Unused; merge by id is the update path. Kept for the catalog mail shape.
      * @param payload Object with `rows` and optional `next_cursor` from the worker.
@@ -153,12 +195,6 @@ class VersionList : public QObject {
      */
     [[nodiscard]] std::vector<poco::VersionListElement>
     findUnknownVersionRows(const std::vector<poco::VersionListElement> &rows) const;
-
-    /**
-     * @brief Builds a card for each new row and schedules a batch thumb load.
-     * @param newRows Rows that are not yet in `versions_`.
-     */
-    void appendVersions(const std::vector<poco::VersionListElement> &newRows);
 
     /**
      * @brief Resolves thumbnails for the given version ids and mails ready URLs.

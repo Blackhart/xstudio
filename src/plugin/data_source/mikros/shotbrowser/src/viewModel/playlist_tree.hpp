@@ -24,6 +24,7 @@ using namespace xstudio;
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace xstudio::mikros_shotbrowser {
@@ -123,8 +124,9 @@ class PlaylistTree : public QObject {
     /**
      * @brief Clears the playlist tree and stops a name fetch that is still running.
      *
-     * The panel calls this before a reload, when the project changes, or when the versions
-     * tab is showing. Does not clear `search_query_`.
+     * The request id, the cursor, and `more_incoming_` move on the caller thread.
+     * The empty tree is posted afterwards. The panel calls this before a reload, when
+     * the project changes, or when the versions tab is showing. Does not clear `search_query_`.
      */
     void clearPlaylists();
 
@@ -273,7 +275,67 @@ class PlaylistTree : public QObject {
     void clearExpanded();
 
     /**
-     * @brief Replaces or extends the playlist nodes from one page, then sorts them.
+     * @brief One change applied by `updatePlaylistCards`.
+     */
+    struct PlaylistCardUpdate {
+        enum class Kind { Open, Images, Movies, Labels };
+        Kind kind = Kind::Open; ///< Which card field changes.
+        std::string name; ///< Playlist header name for `Open`.
+        bool open = false; ///< New open flag for `Open`.
+        std::int64_t projectId = -1; ///< Project whose stored thumbs fill `Images`.
+        std::int64_t playlistId = 0; ///< Playlist whose version labels change.
+        std::vector<std::string> labels; ///< Labels aligned with that playlist's elements.
+        std::vector<std::pair<std::int64_t, std::string>> movies; ///< Version id and signed movie.
+    };
+
+    /**
+     * @brief Inserts a page of playlist headers.
+     *
+     * Runs on the UI thread. A first page keeps versions already loaded on a playlist
+     * that is still in the page. Drops the page when `requestId` is no longer current.
+     * @param rows Playlist rows from the worker.
+     * @param append False for the first page, which replaces the playlist list.
+     * @param requestId Generation carried by the catalog mail.
+     */
+    void addPlaylistCards(
+        std::vector<poco::Playlist> rows, bool append, std::uint64_t requestId);
+
+    /**
+     * @brief Inserts version cards under one playlist, in link order.
+     *
+     * Runs on the UI thread. Renames cards already stored when the new page repeats a name.
+     * @param playlistId Playlist the page belongs to.
+     * @param rows Version rows from the worker.
+     */
+    void addPlaylistCards(std::int64_t playlistId, std::vector<poco::VersionListElement> rows);
+
+    /**
+     * @brief Writes open, image, signed-movie, or label fields and notifies those rows.
+     *
+     * Runs on the UI thread.
+     * @param update The field and the values to write.
+     */
+    void updatePlaylistCards(const PlaylistCardUpdate &update);
+
+    /**
+     * @brief Drops every playlist row where the TreeView is listening.
+     *
+     * Runs on the UI thread. Clears the signed-movie map with the rows.
+     */
+    void removePlaylistCards();
+
+    /**
+     * @brief Drops the version cards stored under one playlist.
+     *
+     * Runs on the UI thread. Does nothing when that playlist has left the tree.
+     * @param playlistId Playlist whose versions are replaced.
+     */
+    void removePlaylistCards(std::int64_t playlistId);
+
+    /**
+     * @brief Stores the continuation cursor, then adds the playlist page.
+     *
+     * Drops a stale page before the cursor moves. Does not touch `nodes_`.
      * @param requestId Generation carried by the catalog mail.
      * @param append False for the first page, which replaces the playlist list.
      * @param payload Object with `rows` and optional `next_cursor` from the worker.
@@ -299,7 +361,9 @@ class PlaylistTree : public QObject {
     void clearFooterValue();
 
     /**
-     * @brief Adds one page of versions into that playlist, in link order.
+     * @brief Parses one version page, then removes or adds that playlist's cards.
+     *
+     * Thumb and movie fetches stay on the caller.
      * @param playlistId Playlist the page belongs to.
      * @param append False for the first page, which replaces that playlist's versions.
      * @param payload Version rows from the worker.

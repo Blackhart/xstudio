@@ -315,9 +315,6 @@ std::shared_ptr<const pms::ExprNode> versionShelfWhere() {
 } // namespace
 
 void VersionList::loadVersionsAsync() {
-    if (deferToUi([this]() { loadVersionsAsync(); })) {
-        return; ///< The cursor and the request id move with the model.
-    }
     if (dal::selectedProject() == -1) {
         return; ///< No project: leave whatever clearVersions already emptied.
     }
@@ -352,9 +349,6 @@ void VersionList::loadVersionsAsync() {
 }
 
 void VersionList::loadVersionsFromNameOrIdAsync(const std::string &text) {
-    if (deferToUi([this, text]() { loadVersionsFromNameOrIdAsync(text); })) {
-        return; ///< The search text is read again when the first page is built.
-    }
     // Empty text clears the filter and reloads.
     trace::info("ui search versions text=" + trace::quoted(text));
     search_query_ = text; ///< Empty clears the filter; the DAL trims before Where.
@@ -362,9 +356,6 @@ void VersionList::loadVersionsFromNameOrIdAsync(const std::string &text) {
 }
 
 void VersionList::loadMoreVersionsAsync() {
-    if (deferToUi([this]() { loadMoreVersionsAsync(); })) {
-        return; ///< `more_incoming_` is the latch the next page clears.
-    }
     if (dal::selectedProject() == -1 || !next_cursor_ || more_incoming_) {
         return; ///< Nothing left to fetch, or a more-page is already on the way.
     }
@@ -386,17 +377,21 @@ void VersionList::loadMoreVersionsAsync() {
 }
 
 void VersionList::clearVersions() {
-    if (deferToUi([this]() { clearVersions(); })) {
-        return; ///< Reset runs while the vector is still empty for the view.
-    }
     ++(*version_request_id_); ///< Drop pages that still belong to the previous selection.
     next_cursor_.reset();
+    more_incoming_ = false;
+    clearFooterValue(); ///< Clear until the next count arrives.
+    clearVersionsLoadedFlag();
+    removeVersionCards();
+}
+
+void VersionList::removeVersionCards() {
+    if (deferToUi([this]() { removeVersionCards(); })) {
+        return; ///< The ListView drops its rows on the UI thread.
+    }
     cards_.beginReset(); ///< The view drops every row before the vector is empty.
     versions_.clear();
     cards_.endReset();
-    clearFooterValue(); ///< Clear until the next count arrives.
-    clearVersionsLoadedFlag();
-    more_incoming_ = false;
 }
 
 namespace {
@@ -421,9 +416,6 @@ std::string formatVersionFooter(std::size_t loaded, int total) {
 
 void VersionList::updateVersionFooter(
     std::uint64_t requestId, const utility::JsonStore &payload) {
-    if (deferToUi([this, requestId, payload]() { updateVersionFooter(requestId, payload); })) {
-        return; ///< The footer total is read on the UI thread with the cards.
-    }
     if (requestId != version_request_id_->load()) {
         trace::drop("version_count", requestId); ///< clearVersions bumped the id on selection change.
         return;
@@ -453,30 +445,80 @@ void VersionList::clearVersionsLoadedFlag() {
 }
 
 void VersionList::updateVersionList(
-    std::uint64_t requestId, bool append, const utility::JsonStore &payload) {
-    if (deferToUi([this, requestId, append, payload]() {
-            updateVersionList(requestId, append, payload);
-        })) {
-        return; ///< Insert runs where the ListView can add these rows once.
-    }
+    std::uint64_t requestId, bool /*append*/, const utility::JsonStore &payload) {
     if (requestId != version_request_id_->load()) {
         trace::drop("version", requestId); ///< clearVersions bumped the id on project/parents change.
         return;
     }
-    const utility::JsonStore rowsJson =
-        payload.contains("rows") ? utility::JsonStore(payload.at("rows")) : payload;
     if (payload.contains("next_cursor") && payload.at("next_cursor").is_string()) {
         next_cursor_ = payload.at("next_cursor").get<std::string>();
     } else {
         next_cursor_.reset(); ///< Last page, or a payload without a continuation.
     }
+    more_incoming_ = false; ///< This page arrived; another more-request may start.
+    const utility::JsonStore rowsJson =
+        payload.contains("rows") ? utility::JsonStore(payload.at("rows")) : payload;
     const std::vector<poco::VersionListElement> rows =
         rowsFromJson<poco::VersionListElement>(rowsJson);
+    addVersionCards(rows, requestId);
+    const std::int64_t projectId = dal::selectedProject();
+    std::vector<std::int64_t> versionIds;
+    versionIds.reserve(rows.size());
+    for (const poco::VersionListElement &row : rows) {
+        versionIds.push_back(row.id);
+    }
+    scheduleVersionThumbs(projectId, std::move(versionIds)); ///< Thumbs do not wait for the insert.
+    scheduleVersionTranscoded(projectId, rows);
+}
+
+void VersionList::addVersionCards(
+    std::vector<poco::VersionListElement> rows, std::uint64_t requestId) {
+    if (deferToUi([this, rows, requestId]() { addVersionCards(rows, requestId); })) {
+        return; ///< The ListView inserts these cards on the UI thread.
+    }
+    if (requestId != version_request_id_->load()) {
+        trace::drop("version", requestId); ///< clearVersions bumped the id before this page was shown.
+        return;
+    }
     const std::vector<poco::VersionListElement> newRows = findUnknownVersionRows(rows);
-    appendVersions(newRows);
+    if (!newRows.empty()) {
+        const int first = static_cast<int>(versions_.size());
+        const int last = first + static_cast<int>(newRows.size()) - 1;
+        cards_.beginInsert(first, last); ///< Announce the page before the cards exist.
+        versions_.reserve(versions_.size() + newRows.size());
+        for (const poco::VersionListElement &row : newRows) {
+            versions_.push_back(std::make_unique<VersionCard>(row, row.name));
+        }
+        cards_.endInsert();
+    }
     refreshFooterValue(); ///< Show how many cards are loaded versus the server total.
     markVersionsLoaded();
-    more_incoming_ = false; ///< This page arrived; another more-request may start.
+}
+
+void VersionList::updateVersionCards(
+    std::vector<std::pair<std::int64_t, std::string>> changes, VersionCardField field) {
+    if (deferToUi([this, changes, field]() { updateVersionCards(changes, field); })) {
+        return; ///< The ListView reads the new field on the UI thread.
+    }
+    for (const auto &[id, value] : changes) {
+        if (value.empty()) {
+            continue;
+        }
+        const int row = findCardRow(id);
+        if (row < 0) {
+            continue; ///< The card left the list before this update.
+        }
+        if (field == VersionCardField::Image) {
+            versions_[static_cast<std::size_t>(row)]->setImage(value);
+            cards_.notifyImage(row); ///< The card redraws this image without rebuilding the list.
+            continue;
+        }
+        poco::VersionTranscodedMedia media;
+        media.id = id;
+        media.uploaded_movie = value;
+        versions_[static_cast<std::size_t>(row)]->setTranscoded(media);
+        cards_.notifyUploadedMovie(row); ///< The card keeps this URL for the next open.
+    }
 }
 
 std::vector<poco::VersionListElement> VersionList::findUnknownVersionRows(
@@ -494,26 +536,6 @@ std::vector<poco::VersionListElement> VersionList::findUnknownVersionRows(
         }
     }
     return newRows;
-}
-
-void VersionList::appendVersions(const std::vector<poco::VersionListElement> &newRows) {
-    if (newRows.empty()) {
-        return;
-    }
-    const std::int64_t projectId = dal::selectedProject();
-    std::vector<std::int64_t> versionIds;
-    versionIds.reserve(newRows.size());
-    const int first = static_cast<int>(versions_.size());
-    const int last = first + static_cast<int>(newRows.size()) - 1;
-    cards_.beginInsert(first, last); ///< Announce the page before the cards exist.
-    versions_.reserve(versions_.size() + newRows.size());
-    for (const poco::VersionListElement &row : newRows) {
-        versions_.push_back(std::make_unique<VersionCard>(row, row.name));
-        versionIds.push_back(row.id);
-    }
-    cards_.endInsert();
-    scheduleVersionThumbs(projectId, std::move(versionIds));
-    scheduleVersionTranscoded(projectId, newRows);
 }
 
 VersionCard *VersionList::findCard(std::int64_t versionId) const {
@@ -594,56 +616,39 @@ void VersionList::scheduleVersionTranscoded(
 }
 
 void VersionList::applyCardImages(const utility::JsonStore &payload) {
-    if (deferToUi([this, payload]() { applyCardImages(payload); })) {
-        return; ///< Image roles change on the thread that owns the cards.
-    }
     if (!payload.is_array() || payload.empty()) {
         return;
     }
+    std::vector<std::pair<std::int64_t, std::string>> changes;
     for (const auto &entry : payload) {
         if (!entry.contains("versionId") || !entry.contains("image")) {
             continue;
         }
-        const std::int64_t id = entry["versionId"].get<std::int64_t>();
         const std::string image = entry["image"].get<std::string>();
         if (image.empty()) {
             continue;
         }
-        const int row = findCardRow(id);
-        if (row < 0) {
-            continue;
-        }
-        versions_[static_cast<std::size_t>(row)]->setImage(image);
-        cards_.notifyImage(row); ///< The card redraws this image without rebuilding the list.
+        changes.emplace_back(entry["versionId"].get<std::int64_t>(), image);
     }
+    updateVersionCards(std::move(changes), VersionCardField::Image);
 }
 
 void VersionList::applyCardTranscoded(const utility::JsonStore &payload) {
-    if (deferToUi([this, payload]() { applyCardTranscoded(payload); })) {
-        return; ///< Movie URLs change on the thread that owns the cards.
-    }
     if (!payload.is_array() || payload.empty()) {
         return;
     }
+    std::vector<std::pair<std::int64_t, std::string>> changes;
     for (const auto &entry : payload) {
         if (!entry.contains("versionId") || !entry.contains("uploadedMovie")) {
             continue;
         }
-        const std::int64_t id = entry["versionId"].get<std::int64_t>();
         const std::string uploaded = entry["uploadedMovie"].get<std::string>();
         if (uploaded.empty()) {
             continue;
         }
-        const int row = findCardRow(id);
-        if (row < 0) {
-            continue;
-        }
-        poco::VersionTranscodedMedia media;
-        media.id = id;
-        media.uploaded_movie = uploaded;
-        versions_[static_cast<std::size_t>(row)]->setTranscoded(media);
-        cards_.notifyUploadedMovie(row); ///< The card keeps this URL for the next open.
+        changes.emplace_back(entry["versionId"].get<std::int64_t>(), uploaded);
     }
+    updateVersionCards(std::move(changes), VersionCardField::UploadedMovie);
 }
 
 void VersionList::markVersionsLoaded() {
@@ -763,24 +768,13 @@ void VersionList::preview_version(const std::string &text) {
 
 void VersionList::attribute_changed(const utility::Uuid &attr_uuid, int role) {
     if (role == module::Attribute::Value && open_version_ && attr_uuid == open_version_->uuid()) {
-        const std::string text = open_version_->value(); ///< This write only. The following JSON must not replay it.
-        if (deferToUi([this, text]() { open_version(text); })) {
-            return; ///< The card paths are read on the UI thread.
-        }
-        open_version(text);
+        open_version(open_version_->value()); ///< This write only. The following JSON must not replay it.
         return;
     }
     if (role == module::Attribute::Value && preview_version_ &&
         attr_uuid == preview_version_->uuid()) {
-        const std::string text = preview_version_->value(); ///< This write only. The following JSON must not replay it.
-        if (deferToUi([this, text]() { preview_version(text); })) {
-            return; ///< The card paths are read on the UI thread.
-        }
-        preview_version(text);
+        preview_version(preview_version_->value()); ///< This write only. The following JSON must not replay it.
         return;
-    }
-    if (deferToUi([this, attr_uuid, role]() { attribute_changed(attr_uuid, role); })) {
-        return; ///< Search clears the model where the ListView is listening.
     }
     if (role != module::Attribute::Value) {
         return;
