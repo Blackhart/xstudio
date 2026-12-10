@@ -168,7 +168,10 @@ Item {
                         expandAfterFilter.restart() ///< Filter remaps rows; expand once the view has the new roots.
                 }
 
-                ScrollBar.vertical: XsScrollBar {}
+                ScrollBar.vertical: XsScrollBar {
+                    visible: shotTree.height < shotTree.contentHeight
+                    policy: ScrollBar.AsNeeded
+                }
 
                 delegate: TreeViewDelegate {
                     id: line

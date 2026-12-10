@@ -95,13 +95,13 @@ void logWriteLocations() {
     if (root.empty()) {
         trace::info(
             "writes preferences " + preferences +
-            " (browser_mode, result_view, left_pane_width); thumbnail directory unavailable "
+            " (browser_mode, result_view, left_pane_width, tree_pane_width); thumbnail directory unavailable "
             "because HOME is not set");
         return;
     }
     trace::info(
         "writes preferences " + preferences +
-        " (browser_mode, result_view, left_pane_width); thumbnails " + root.string());
+        " (browser_mode, result_view, left_pane_width, tree_pane_width); thumbnails " + root.string());
 }
 
 } // namespace

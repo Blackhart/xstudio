@@ -69,7 +69,7 @@ class ShotBrowser : public QObject {
   signals:
     /**
      * @brief Emitted after the left tab is stored from the QML.
-     * @param mode `Shot`, `Asset`, or `Shelf`.
+     * @param mode `Shot` or `Asset`.
      */
     void onBrowserModeSelected(dal::BrowserMode mode);
 
@@ -140,7 +140,7 @@ class ShotBrowser : public QObject {
     std::unique_ptr<ShelfList> shelf_list_;             ///< Named FieldExpr shelves.
     std::unique_ptr<VersionList> version_list_;         ///< Versions, cards, and the open action.
     std::unique_ptr<PlaylistTree> playlist_tree_;       ///< Playlist tree.
-    module::StringAttribute *browser_mode_ = nullptr; ///< `shot`, `asset`, or `shelf` written by the QML.
+    module::StringAttribute *browser_mode_ = nullptr; ///< `shot` or `asset` written by the QML.
     module::StringAttribute *result_view_attribute_ = nullptr; ///< `versions` or `playlist` written by the QML.
 };
 

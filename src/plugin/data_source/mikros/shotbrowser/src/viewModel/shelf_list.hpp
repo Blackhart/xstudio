@@ -52,7 +52,7 @@ class ShelfList : public QObject {
     /**
      * @brief Selects the virtual All shelf and publishes SelectedShelf.
      *
-     * Used at construction and when entering Shelf mode.
+     * Used at construction. All adds no extra Where.
      */
     void selectAllByDefault();
 

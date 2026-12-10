@@ -82,7 +82,7 @@ ShelfList::ShelfList(plugin::StandardPlugin &panel) : QObject(nullptr), panel_(p
     initQmlAttributes(panel);
     publishShelves();
     publishShelfFields();
-    selectAllByDefault(); ///< Startup default; mode switch calls it again.
+    selectAllByDefault(); ///< Startup default. All adds no extra Where.
 }
 
 void ShelfList::initQmlAttributes(plugin::StandardPlugin &panel) {
@@ -151,9 +151,9 @@ void ShelfList::publishShelfFields() {
 
 void ShelfList::selectShelf(const std::string &shelfId) {
     if (shelfId.empty()) {
-        log::info("ui select shelf none"); ///< A cleared shelf empties the result panes.
+        log::info("ui select shelf none"); ///< A cleared shelf drops the extra Where. The tree still scopes versions.
         clearSelection();
-        emit onShelfSelected(); ///< Cleared selection still notifies so results empty.
+        emit onShelfSelected(); ///< The tree scope reloads with no extra Where.
         return;
     }
     if (shelfId == ShelfStore::allShelfId()) {

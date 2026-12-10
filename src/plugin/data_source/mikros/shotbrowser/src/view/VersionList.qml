@@ -22,8 +22,6 @@ Item {
         const projectId = String(selectedProject.value ?? "")
         if (!projectId || projectId === "-1")
             return "No project selected"
-        if (String(browserMode.value ?? "") === "shelf" && !String(selectedShelf.value ?? ""))
-            return "No filter selected"
         if (!versionsLoaded.value)
             return "Loading…"
         return "No results"
@@ -117,8 +115,6 @@ Item {
         }
         placeholder: {
             selectedProject.value
-            browserMode.value
-            selectedShelf.value
             versionsLoaded.value
             return versions.versionListPlaceholder()
         }

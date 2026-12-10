@@ -122,19 +122,19 @@ void setSelectedAsset(std::int64_t assetId);
 
 /**
  * @brief Left tab the panel is showing.
- * @return `Shot`, `Asset`, or `Shelf`. The default is `Shot`.
+ * @return `Shot` or `Asset`. The default is `Shot`.
  */
 BrowserMode browserMode();
 
 /**
  * @brief Remembers the left tab the user picked.
- * @param mode `Shot`, `Asset`, or `Shelf`.
+ * @param mode `Shot` or `Asset`.
  */
 void setBrowserMode(BrowserMode mode);
 
 /**
  * @brief True when a shelf (including All) is selected.
- * @return False until the user picks a shelf in Shelf mode.
+ * @return True when a shelf (including All) is selected.
  */
 bool hasActiveShelf();
 
@@ -152,7 +152,7 @@ const std::map<std::string, std::shared_ptr<const pms::ExprNode>> &activeShelfFi
 std::shared_ptr<const pms::ExprNode> activeShelfFilter(const std::string &entity);
 
 /**
- * @brief Clears the active shelf so Shelf-mode results stay empty.
+ * @brief Clears the active shelf so version loads use the tree scope only.
  */
 void clearActiveShelf();
 

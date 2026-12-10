@@ -29,8 +29,6 @@ Item {
         const projectId = String(selectedProject.value ?? "")
         if (!projectId || projectId === "-1")
             return "No project selected"
-        if (String(browserMode.value ?? "") === "shelf" && !String(selectedShelf.value ?? ""))
-            return "No filter selected"
         if (!playlistsLoaded.value)
             return "Loading…"
         return "No results"
@@ -229,8 +227,6 @@ Item {
                 visible: playlistView.rows === 0
                 text: {
                     selectedProject.value
-                    browserMode.value
-                    selectedShelf.value
                     playlistsLoaded.value
                     return playlists.listPlaceholder()
                 }
@@ -256,7 +252,11 @@ Item {
                             ? playlists.playlistRowHeight
                             : playlists.versionRowHeight
                 }
-                columnWidthProvider: function (column) { return Math.max(1, width) }
+                // Leave room for the vertical scrollbar so cards are not clipped.
+                property int rightSpacing: height < contentHeight ? 12 : 0
+                Behavior on rightSpacing { NumberAnimation { duration: 150 } }
+                columnWidthProvider: function (column) { return Math.max(1, width - rightSpacing) }
+                onRightSpacingChanged: forceLayout()
 
                 onContentYChanged: playlists.maybeRequestMore()
                 onContentHeightChanged: playlists.maybeRequestMore()
@@ -346,36 +346,42 @@ Item {
                     Component {
                         id: versionLineCard
 
-                        VersionCard {
-                            id: versionCard
-                            visible: line.versionLine
-                            name: String(line.model.name ?? "")
-                            rowId: Number(line.model.rowId ?? 0)
-                            image: String(line.model.image ?? "")
-                            author: String(line.model.author ?? "")
-                            createdAt: String(line.model.createdAt ?? "")
-                            frameRange: String(line.model.frameRange ?? "")
-                            description: String(line.model.description ?? "")
-                            step: String(line.model.step ?? "")
-                            status: String(line.model.status ?? "")
-                            artisticStatus: String(line.model.artisticStatus ?? "")
-                            sites: String(line.model.sites ?? "")
-                            openNotesCount: Number(line.model.openNotesCount ?? 0)
-                            syncedToClient: !!line.model.syncedToClient
-                            frames: String(line.model.frames ?? "")
-                            movie: String(line.model.movie ?? "")
-                            uploadedMovie: String(line.model.uploadedMovie ?? "")
-                            statusStyles: playlists.statusStyles
-                            indent: XsStyleSheet.widgetStdHeight / 1.2
-                            chosen: versionCard.versionId !== 0
-                                    && versionCard.versionId === playlists.previewedVersionId
-                            onPreviewCurrent: {
-                                playlists.previewedVersionId = versionCard.versionId
-                                playlists.previewRequested(versionCard.payload())
-                            }
-                            onOpenCurrent: playlists.openRequested(versionCard.payload())
-                            onMenuRequested: function(x, y) {
-                                playlists.menuRequested(versionCard.payload(), versionCard, x, y)
+                        // The Loader resizes its root item and drops that item's width binding.
+                        Item {
+                            VersionCard {
+                                id: versionCard
+                                x: indent
+                                width: parent.width - indent
+                                height: parent.height
+                                visible: line.versionLine
+                                name: String(line.model.name ?? "")
+                                rowId: Number(line.model.rowId ?? 0)
+                                image: String(line.model.image ?? "")
+                                author: String(line.model.author ?? "")
+                                createdAt: String(line.model.createdAt ?? "")
+                                frameRange: String(line.model.frameRange ?? "")
+                                description: String(line.model.description ?? "")
+                                step: String(line.model.step ?? "")
+                                status: String(line.model.status ?? "")
+                                artisticStatus: String(line.model.artisticStatus ?? "")
+                                sites: String(line.model.sites ?? "")
+                                openNotesCount: Number(line.model.openNotesCount ?? 0)
+                                syncedToClient: !!line.model.syncedToClient
+                                frames: String(line.model.frames ?? "")
+                                movie: String(line.model.movie ?? "")
+                                uploadedMovie: String(line.model.uploadedMovie ?? "")
+                                statusStyles: playlists.statusStyles
+                                indent: XsStyleSheet.widgetStdHeight / 1.2
+                                chosen: versionCard.versionId !== 0
+                                        && versionCard.versionId === playlists.previewedVersionId
+                                onPreviewCurrent: {
+                                    playlists.previewedVersionId = versionCard.versionId
+                                    playlists.previewRequested(versionCard.payload())
+                                }
+                                onOpenCurrent: playlists.openRequested(versionCard.payload())
+                                onMenuRequested: function(x, y) {
+                                    playlists.menuRequested(versionCard.payload(), versionCard, x, y)
+                                }
                             }
                         }
                     }

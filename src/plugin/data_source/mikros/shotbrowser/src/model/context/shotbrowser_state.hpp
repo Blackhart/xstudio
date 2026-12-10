@@ -21,12 +21,11 @@ namespace xstudio::mikros_shotbrowser {
  * @brief Left tab of the panel.
  *
  * `Shot` shows the sequence tree. `Asset` shows the asset list.
- * `Shelf` shows named user searches.
+ * Shelves sit beside that tree and are not a tab.
  */
 enum class BrowserMode {
     Shot,  ///< Sequence and shot tree.
     Asset, ///< Asset list.
-    Shelf, ///< Named multi-entity searches (shelves).
 };
 
 /**
@@ -97,13 +96,13 @@ class ShotbrowserState {
 
     /**
      * @brief Left tab of the panel.
-     * @return `Shot`, `Asset`, or `Shelf`.
+     * @return `Shot` or `Asset`.
      */
     BrowserMode browserMode() const { return browser_mode_; }
 
     /**
      * @brief Remembers the left tab the user picked.
-     * @param mode `Shot`, `Asset`, or `Shelf`.
+     * @param mode `Shot` or `Asset`.
      */
     void setBrowserMode(BrowserMode mode) { browser_mode_ = mode; }
 
@@ -121,7 +120,7 @@ class ShotbrowserState {
 
     /**
      * @brief True when a shelf (including All) is selected.
-     * @return False until the user picks a shelf in Shelf mode.
+     * @return True when a shelf (including All) is selected.
      */
     bool hasActiveShelf() const { return has_active_shelf_; }
 
@@ -134,7 +133,7 @@ class ShotbrowserState {
     }
 
     /**
-     * @brief Clears the active shelf so results stay empty in Shelf mode.
+     * @brief Clears the active shelf so version loads use the tree scope only.
      */
     void clearActiveShelf() {
         has_active_shelf_ = false;

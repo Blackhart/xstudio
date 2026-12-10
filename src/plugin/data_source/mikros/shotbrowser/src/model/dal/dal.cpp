@@ -618,13 +618,11 @@ std::vector<FilterableField> filterableFieldsForShelves() {
 /**
  * @brief Adds active-shelf parent In() clauses to a version query.
  *
- * No-op outside Shelf mode so a leftover selection cannot filter Shot/Asset loads.
+ * Applied in Shot and Asset mode. The tree scope is already on the query,
+ * so a shelf parent term intersects that scope.
  */
 template <typename VersionQuery>
 VersionQuery applyShelfParentInsToVersion(VersionQuery query) {
-    if (browserMode() != BrowserMode::Shelf) {
-        return query;
-    }
     if (auto shot = activeShelfFilter("shot")) {
         query = query.In(pms::FieldExpr<struct pms::Shot>{shot});
     }

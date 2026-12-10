@@ -295,17 +295,14 @@ bool PlaylistTree::checkResultViewIsPlaylist() const {
 namespace {
 
 /**
- * @brief Shelf FieldExpr for a playlist load, or null when none applies.
- * @return Shared Where tree for CatalogLoadRequest::where.
+ * @brief Shelf playlist Where. The playlist list stays project-scoped.
+ * @return The playlist FieldExpr, or null when no shelf is active or it has no playlist terms.
  */
 std::shared_ptr<const pms::ExprNode> playlistShelfWhere() {
-    if (dal::browserMode() != dal::BrowserMode::Shelf) {
-        return nullptr; ///< Shot/Asset mode ignores shelves.
-    }
     if (!dal::hasActiveShelf()) {
-        return nullptr;
+        return nullptr; ///< No shelf: the project list is unfiltered.
     }
-    return dal::activeShelfFilter("playlist"); ///< All / no playlist terms → null.
+    return dal::activeShelfFilter("playlist"); ///< All or no playlist terms → null.
 }
 
 } // namespace
@@ -313,9 +310,6 @@ std::shared_ptr<const pms::ExprNode> playlistShelfWhere() {
 void PlaylistTree::loadPlaylistListAsync() {
     if (!checkResultViewIsPlaylist() || dal::selectedProject() == -1) {
         return; ///< Versions is showing, or no project is selected. Leave whatever clearPlaylists emptied.
-    }
-    if (dal::browserMode() == dal::BrowserMode::Shelf && !dal::hasActiveShelf()) {
-        return; ///< Shelf mode waits for a selection before any find.
     }
     next_cursor_.reset(); ///< A new first page replaces any pending continuation.
     more_incoming_ = false;

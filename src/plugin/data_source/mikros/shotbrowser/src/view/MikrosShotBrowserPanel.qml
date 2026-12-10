@@ -15,19 +15,24 @@ Item {
     readonly property int buttonSpacing: 1
     readonly property int panelPadding: XsStyleSheet.panelPadding
     readonly property real leftRatio: 0.3
+    readonly property real treeRatio: 0.6
     readonly property int splitMin: 80
+    readonly property int shelfMin: 140
     readonly property int splitFreeMax: 100000
 
     property string browserMode: "shot"
     property string resultView: "versions"
     property string treeQuery: ""
     property real leftPaneWidth: 0
+    property real treePaneWidth: 0
 
     function restoreMode() {
         Qt.callLater(function() {
             const saved = modePref.value
-            if (saved === "shot" || saved === "asset" || saved === "shelf")
+            if (saved === "shot" || saved === "asset")
                 browserMode = saved
+            else
+                browserMode = "shot" ///< A saved "shelf" tab is no longer a mode.
             browserModeAttr.value = browserMode
         })
     }
@@ -54,6 +59,21 @@ Item {
             return
         leftPaneWidth = width
         widthPref.value = width
+    }
+
+    function restoreTreeWidth() {
+        Qt.callLater(function() {
+            const width = Number(treeWidthPref.value)
+            if (width >= splitMin)
+                treePaneWidth = width
+        })
+    }
+
+    function rememberTreeWidth(width) {
+        if (width < splitMin)
+            return
+        treePaneWidth = width
+        treeWidthPref.value = width
     }
 
     function chooseResult(mode) {
@@ -112,6 +132,12 @@ Item {
         id: widthPref
         path: "/plugin/data_source/mikros_shotbrowser/left_pane_width"
         onValueChanged: panel.restoreWidth()
+    }
+
+    XsPreference {
+        id: treeWidthPref
+        path: "/plugin/data_source/mikros_shotbrowser/tree_pane_width"
+        onValueChanged: panel.restoreTreeWidth()
     }
 
     OpenMediaMenu {
@@ -205,19 +231,6 @@ Item {
                         }
                     }
 
-                    XsPrimaryButton {
-                        Layout.preferredWidth: panel.tabHeight
-                        Layout.fillHeight: true
-                        imgSrc: "qrc:/icons/filter.svg"
-                        toolTip: "Shelves"
-                        isActive: panel.browserMode === "shelf"
-                        onClicked: {
-                            panel.browserMode = "shelf"
-                            modePref.value = "shelf"
-                            browserModeAttr.value = "shelf"
-                        }
-                    }
-
                     Item {
                         Layout.preferredWidth: XsStyleSheet.panelPadding * 4
                         Layout.fillHeight: true
@@ -238,10 +251,6 @@ Item {
                 Bar {
                     barHeight: panel.tabHeight
                     spacing: panel.buttonSpacing
-                    visible: panel.browserMode !== "shelf"
-                    Layout.preferredHeight: visible ? panel.tabHeight : 0
-                    Layout.minimumHeight: visible ? panel.tabHeight : 0
-                    Layout.maximumHeight: visible ? panel.tabHeight : 0
 
                     XsSearchBar {
                         id: treeSearch
@@ -257,24 +266,68 @@ Item {
                     }
                 }
 
-                Item {
+                XsSplitView {
+                    id: treeSplit
                     Layout.fillWidth: true
                     Layout.fillHeight: true
 
-                    ShotTree {
-                        anchors.fill: parent
-                        visible: panel.browserMode === "shot"
-                        query: panel.treeQuery
+                    // Until the user drags, or a saved width is restored, the tree
+                    // stays at treeRatio. SplitView otherwise keeps the implicit width.
+                    property bool dragging: false
+                    readonly property bool widthSaved: panel.treePaneWidth >= panel.splitMin
+                    readonly property bool widthFree: widthSaved || dragging
+                    readonly property real startupWidth: Math.max(1, width * panel.treeRatio)
+
+                    handle: Rectangle {
+                        implicitWidth: XsStyleSheet.panelPadding / 2
+                        implicitHeight: XsStyleSheet.panelPadding / 2
+                        color: XsStyleSheet.panelBgColor
+
+                        Rectangle {
+                            anchors.fill: parent
+                            color: parent.SplitHandle.pressed ? XsStyleSheet.accentColor
+                                 : (parent.SplitHandle.hovered ? XsStyleSheet.primaryTextColor : "transparent")
+                        }
+
+                        property bool handlePressed: SplitHandle.pressed
+                        onHandlePressedChanged: {
+                            treeSplit.dragging = handlePressed
+                            if (!handlePressed)
+                                panel.rememberTreeWidth(panel.treePaneWidth)
+                        }
                     }
 
-                    AssetList {
-                        anchors.fill: parent
-                        visible: panel.browserMode === "asset"
+                    Item {
+                        id: treePane
+                        SplitView.fillHeight: true
+                        SplitView.minimumWidth: panel.splitMin
+                        SplitView.preferredWidth: treeSplit.widthSaved ? panel.treePaneWidth : treeSplit.startupWidth
+                        SplitView.maximumWidth: treeSplit.widthFree ? panel.splitFreeMax : treeSplit.startupWidth
+                        onWidthChanged: {
+                            if (treeSplit.dragging)
+                                panel.treePaneWidth = width
+                        }
+
+                        ShotTree {
+                            anchors.fill: parent
+                            visible: panel.browserMode === "shot"
+                            query: panel.treeQuery
+                        }
+
+                        AssetList {
+                            anchors.fill: parent
+                            visible: panel.browserMode === "asset"
+                        }
                     }
 
-                    ShelfList {
-                        anchors.fill: parent
-                        visible: panel.browserMode === "shelf"
+                    Item {
+                        SplitView.fillWidth: true
+                        SplitView.fillHeight: true
+                        SplitView.minimumWidth: panel.shelfMin
+
+                        ShelfList {
+                            anchors.fill: parent
+                        }
                     }
                 }
             }

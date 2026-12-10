@@ -8,7 +8,7 @@
                     ],
                     "datatype": "string",
                     "default_value": "shot",
-                    "description": "Shot, asset, or shelf list shown in the Mikros Shot Browser.",
+                    "description": "Shot or asset tree shown in the Mikros Shot Browser.",
                     "path": "/plugin/data_source/mikros_shotbrowser/browser_mode",
                     "value": "shot"
                 },
@@ -21,6 +21,16 @@
                     "description": "Versions or playlist list shown in the Mikros Shot Browser.",
                     "path": "/plugin/data_source/mikros_shotbrowser/result_view",
                     "value": "versions"
+                },
+                "tree_pane_width": {
+                    "context": [
+                        "PLUGIN"
+                    ],
+                    "datatype": "double",
+                    "default_value": 0.0,
+                    "description": "Tree column width in pixels inside the left pane. Zero keeps the default ratio.",
+                    "path": "/plugin/data_source/mikros_shotbrowser/tree_pane_width",
+                    "value": 0.0
                 },
                 "left_pane_width": {
                     "context": [

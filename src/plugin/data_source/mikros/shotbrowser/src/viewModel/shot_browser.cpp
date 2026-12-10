@@ -39,14 +39,13 @@ const char *kBrowserModeAttr = "BrowserMode";
 const char *kResultViewAttr = "ResultView";
 const char *kBrowserModeShot = "shot";
 const char *kBrowserModeAsset = "asset";
-const char *kBrowserModeShelf = "shelf";
 const char *kResultViewVersions = "versions";
 const char *kResultViewPlaylist = "playlist";
 
 /**
  * @brief Left tab named by a preference or by the QML.
- * @param text `shot`, `asset`, `shelf`, or anything else.
- * @return The tab, or empty when the text is not one of the three.
+ * @param text `shot`, `asset`, or anything else.
+ * @return The tab, or empty when the text is neither.
  */
 std::optional<dal::BrowserMode> browserModeFromText(const std::string &text) {
     if (text == kBrowserModeShot) {
@@ -55,10 +54,7 @@ std::optional<dal::BrowserMode> browserModeFromText(const std::string &text) {
     if (text == kBrowserModeAsset) {
         return dal::BrowserMode::Asset;
     }
-    if (text == kBrowserModeShelf) {
-        return dal::BrowserMode::Shelf;
-    }
-    return std::nullopt;
+    return std::nullopt; ///< "shelf" and any other text leave Shot.
 }
 
 /**
@@ -79,16 +75,10 @@ std::optional<ResultView> resultViewFromText(const std::string &text) {
 /**
  * @brief Text the QML attribute stores for one left tab.
  * @param mode Tab to show.
- * @return `shot`, `asset`, or `shelf`.
+ * @return `shot` or `asset`.
  */
 const char *textOfBrowserMode(dal::BrowserMode mode) {
-    if (mode == dal::BrowserMode::Asset) {
-        return kBrowserModeAsset;
-    }
-    if (mode == dal::BrowserMode::Shelf) {
-        return kBrowserModeShelf;
-    }
-    return kBrowserModeShot;
+    return mode == dal::BrowserMode::Asset ? kBrowserModeAsset : kBrowserModeShot;
 }
 
 /**
@@ -222,15 +212,8 @@ void ShotBrowser::initSignals() {
             asset_list_->loadAssetsAsync();
             version_list_->clearVersions(); ///< The previous project's versions must not be reused.
             playlist_tree_->clearPlaylists(); ///< The previous project's playlists must not be reused.
-            if (dal::browserMode() == dal::BrowserMode::Shelf) {
-                if (dal::hasActiveShelf()) {
-                    version_list_->loadVersionsAsync();
-                    playlist_tree_->loadPlaylistListAsync();
-                }
-            } else {
-                version_list_->loadVersionsAsync();
-                playlist_tree_->loadPlaylistListAsync();
-            }
+            version_list_->loadVersionsAsync(); ///< Tree scope plus the shelf still selected.
+            playlist_tree_->loadPlaylistListAsync();
         },
         Qt::DirectConnection);
     // Left tab: reload that tab's catalog. Selection stays until the other side is chosen.
@@ -241,28 +224,15 @@ void ShotBrowser::initSignals() {
         [this](dal::BrowserMode mode) {
             if (mode == dal::BrowserMode::Shot) {
                 log::info("ui tab browser=shot"); ///< Left tab reloads the shot catalogs.
-                shelf_list_->clearSelection(); ///< Shelf filters must not leak into Shot loads.
                 shot_tree_->loadSequenceShotsAsync(); ///< Loads only on the Shot tab, and keeps a tree already stored.
-                version_list_->clearVersions();
-                version_list_->loadVersionsAsync();
-                playlist_tree_->clearPlaylists();
-                playlist_tree_->loadPlaylistListAsync();
-            } else if (mode == dal::BrowserMode::Asset) {
-                log::info("ui tab browser=asset"); ///< Left tab reloads the asset catalogs.
-                shelf_list_->clearSelection(); ///< Shelf filters must not leak into Asset loads.
-                asset_list_->loadAssetsAsync(); ///< Loads only on the Asset tab, and keeps a list already stored.
-                version_list_->clearVersions();
-                version_list_->loadVersionsAsync();
-                playlist_tree_->clearPlaylists();
-                playlist_tree_->loadPlaylistListAsync();
             } else {
-                log::info("ui tab browser=shelf"); ///< Shelf tab selects All.
-                shot_tree_->clearSelectedSequenceAndShot();
-                asset_list_->clearSelectedAsset();
-                version_list_->clearVersions();
-                playlist_tree_->clearPlaylists();
-                shelf_list_->selectAllByDefault(); ///< All selected; onShelfSelected reloads results.
+                log::info("ui tab browser=asset"); ///< Left tab reloads the asset catalogs.
+                asset_list_->loadAssetsAsync(); ///< Loads only on the Asset tab, and keeps a list already stored.
             }
+            version_list_->clearVersions(); ///< The shelf stays; the new tree scope reloads versions.
+            version_list_->loadVersionsAsync();
+            playlist_tree_->clearPlaylists();
+            playlist_tree_->loadPlaylistListAsync();
         },
         Qt::DirectConnection);
     // Shelf picked: load the active result pane with the FieldExpr Where.
@@ -271,16 +241,8 @@ void ShotBrowser::initSignals() {
         &ShelfList::onShelfSelected,
         this,
         [this]() {
-            if (dal::browserMode() != dal::BrowserMode::Shelf) {
-                return;
-            }
-            version_list_->clearVersions();
+            version_list_->clearVersions(); ///< The tree selection stays; the shelf Where changes.
             playlist_tree_->clearPlaylists();
-            if (!dal::hasActiveShelf()) {
-                return; ///< Cleared selection keeps both panes empty.
-            }
-            shot_tree_->clearSelectedSequenceAndShot(); ///< Shelf search scopes the project.
-            asset_list_->clearSelectedAsset();
             if (dal::resultView() == ResultView::Playlist) {
                 playlist_tree_->loadPlaylistListAsync();
             } else {
@@ -298,16 +260,12 @@ void ShotBrowser::initSignals() {
                 log::info("ui tab result=playlist"); ///< Right tab loads playlists.
                 version_list_->clearVersions(); ///< Versions and playlist are mutually exclusive.
                 playlist_tree_->clearPlaylists();
-                if (dal::browserMode() != dal::BrowserMode::Shelf || dal::hasActiveShelf()) {
-                    playlist_tree_->loadPlaylistListAsync();
-                }
+                playlist_tree_->loadPlaylistListAsync();
             } else {
                 log::info("ui tab result=versions"); ///< Right tab loads versions.
                 playlist_tree_->clearPlaylists();
                 version_list_->clearVersions();
-                if (dal::browserMode() != dal::BrowserMode::Shelf || dal::hasActiveShelf()) {
-                    version_list_->loadVersionsAsync();
-                }
+                version_list_->loadVersionsAsync();
             }
         },
         Qt::DirectConnection);
