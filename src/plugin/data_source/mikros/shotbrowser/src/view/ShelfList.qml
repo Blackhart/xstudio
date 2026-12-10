@@ -5,7 +5,7 @@ import QtQuick.Layouts
 import xStudio 1.0
 import xstudio.qml.models 1.0
 
-// Studio + User shelves (mediaBrowser-like). All lives under Studio.
+// User shelves. None selected means the tree scope, with no extra Where.
 // User shelves reorder via the grip handle (menu icon).
 Item {
     id: shelves
@@ -92,18 +92,6 @@ Item {
                 showAdd: !!withAdd
             })
             const items = shelves.rowsFor(section)
-            if (!items.length && section === "studio") {
-                rows.push({
-                    kind: "empty",
-                    name: "None",
-                    id: "empty-" + section,
-                    depth: 1,
-                    parent: false,
-                    open: false,
-                    editable: false,
-                    showAdd: false
-                })
-            }
             for (let i = 0; i < items.length; i++) {
                 const row = items[i]
                 rows.push({
@@ -120,7 +108,6 @@ Item {
                 })
             }
         }
-        pushSection("Studio", "studio", false)
         pushSection("User", "user", true)
         return rows
     }
@@ -135,7 +122,11 @@ Item {
     function chooseShelf(id) {
         if (!id)
             return
-        // Always select (do not toggle off): All must stay active like project All.
+        // A second click clears the shelf. The tree scope stays, with no extra Where.
+        if (String(selectedShelf.value ?? "") === String(id)) {
+            selectedShelf.value = ""
+            return
+        }
         selectedShelf.value = id
     }
 
@@ -248,7 +239,6 @@ Item {
             readonly property bool editable: !!(modelData && modelData.editable)
             readonly property bool showAdd: !!(modelData && modelData.showAdd)
             readonly property bool isHeader: kind === "header"
-            readonly property bool isEmpty: kind === "empty"
             readonly property bool isShelf: kind === "shelf"
             readonly property int depth: modelData && modelData.depth !== undefined
                                          ? modelData.depth : 0
@@ -343,7 +333,7 @@ Item {
                     leftPadding: 2
                     rightPadding: 8
                     text: line.label
-                    color: line.isHeader || line.isEmpty
+                    color: line.isHeader
                            ? XsStyleSheet.hintColor
                            : XsStyleSheet.primaryTextColor
                     font.pixelSize: XsStyleSheet.fontSize * (line.isHeader ? 1.0 : 1.2)
@@ -351,7 +341,6 @@ Item {
                     horizontalAlignment: Text.AlignLeft
                     verticalAlignment: Text.AlignVCenter
                     elide: Text.ElideRight
-                    opacity: line.isEmpty ? 0.6 : 1
 
                     TapHandler {
                         enabled: line.isShelf && shelves.draggingShelfId.length === 0

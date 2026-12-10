@@ -28,18 +28,6 @@ class ShelfStore {
     static const char *preferencePath();
 
     /**
-     * @brief Id of the virtual All shelf.
-     * @return `"all"`.
-     */
-    static const char *allShelfId();
-
-    /**
-     * @brief Builds the virtual All shelf.
-     * @return Shelf with an empty filters object.
-     */
-    static poco::Shelf allShelf();
-
-    /**
      * @brief Loads user shelves from the panel preferences.
      * @param panel Panel whose actor system owns the global store.
      */
@@ -53,26 +41,26 @@ class ShelfStore {
 
     /**
      * @brief User shelves currently in memory.
-     * @return Shelves in display order. Does not include All.
+     * @return Shelves in display order.
      */
     const std::vector<poco::Shelf> &shelves() const { return shelves_; }
 
     /**
      * @brief Inserts or replaces one shelf by id.
-     * @param shelf Shelf to keep. Id `"new"` becomes a fresh uuid. Id `"all"` is ignored.
+     * @param shelf Shelf to keep. Id `"new"` becomes a fresh uuid. Id `"all"` is the old virtual shelf and is ignored.
      * @return The stored shelf id, or empty when ignored.
      */
     std::string upsert(poco::Shelf shelf);
 
     /**
      * @brief Removes one user shelf by id.
-     * @param id Shelf id. `"all"` is ignored.
+     * @param id Shelf id. `"all"` is the old virtual shelf and is ignored.
      */
     void remove(const std::string &id);
 
     /**
      * @brief Moves one user shelf to a new index for display order.
-     * @param id Shelf id. `"all"` ignored.
+     * @param id Shelf id. `"all"` is the old virtual shelf and is ignored.
      * @param toIndex Destination in `[0, size)`. Clamped. No-op when unchanged or missing.
      * @return True when the vector order changed.
      */
@@ -87,7 +75,7 @@ class ShelfStore {
 
     /**
      * @brief Writes one user shelf to a JSON file.
-     * @param id User shelf id. `"all"` and an unknown id are ignored.
+     * @param id User shelf id. An unknown id and the old virtual id `"all"` are ignored.
      * @param path Destination path.
      * @return False when the shelf is missing or the file cannot be opened.
      */
@@ -108,7 +96,7 @@ class ShelfStore {
 
     /**
      * @brief Remembers which shelf is selected.
-     * @param id Shelf id, `"all"`, or empty to clear.
+     * @param id Shelf id, or empty to clear.
      */
     void setActiveId(std::string id);
 

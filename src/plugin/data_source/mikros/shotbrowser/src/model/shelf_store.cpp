@@ -46,7 +46,7 @@ std::optional<poco::Shelf> shelfFromJson(const nlohmann::json &entry) {
         }
     }
     if (shelf.id.empty() || shelf.id == kAllShelfId) {
-        return std::nullopt; ///< All is virtual; never persist it.
+        return std::nullopt; ///< The old virtual All shelf is not a user shelf.
     }
     return shelf;
 }
@@ -67,16 +67,6 @@ nlohmann::json shelfToJson(const poco::Shelf &shelf) {
 } // namespace
 
 const char *ShelfStore::preferencePath() { return kShelvesPreference; }
-
-const char *ShelfStore::allShelfId() { return kAllShelfId; }
-
-poco::Shelf ShelfStore::allShelf() {
-    poco::Shelf shelf;
-    shelf.id = kAllShelfId;
-    shelf.name = "All";
-    shelf.filters = nlohmann::json::object();
-    return shelf;
-}
 
 void ShelfStore::load(plugin::StandardPlugin &panel) {
     shelves_.clear();
@@ -166,7 +156,7 @@ bool ShelfStore::moveTo(const std::string &id, std::size_t toIndex) {
 
 bool ShelfStore::exportShelf(const std::string &id, const std::string &path) const {
     if (id.empty() || id == kAllShelfId || path.empty()) {
-        return false; ///< Global All and an empty path are not a user shelf file.
+        return false; ///< The old virtual All shelf and an empty path are not a user shelf file.
     }
     const std::optional<poco::Shelf> shelf = findById(id);
     if (!shelf) {

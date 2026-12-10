@@ -133,14 +133,14 @@ BrowserMode browserMode();
 void setBrowserMode(BrowserMode mode);
 
 /**
- * @brief True when a shelf (including All) is selected.
- * @return True when a shelf (including All) is selected.
+ * @brief True when a user shelf is selected.
+ * @return True when a user shelf is selected.
  */
 bool hasActiveShelf();
 
 /**
  * @brief Active shelf filters by domain entity.
- * @return Map of entity name to ExprNode. Empty for All.
+ * @return Map of entity name to ExprNode. Empty when no shelf is selected.
  */
 const std::map<std::string, std::shared_ptr<const pms::ExprNode>> &activeShelfFilters();
 
@@ -158,7 +158,7 @@ void clearActiveShelf();
 
 /**
  * @brief Stores the shelf the user picked.
- * @param filters Per-entity ExprNode map. Empty for All.
+ * @param filters Per-entity ExprNode map. Empty when the shelf adds no terms.
  */
 void setActiveShelf(std::map<std::string, std::shared_ptr<const pms::ExprNode>> filters);
 

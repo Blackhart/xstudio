@@ -302,7 +302,7 @@ std::shared_ptr<const pms::ExprNode> playlistShelfWhere() {
     if (!dal::hasActiveShelf()) {
         return nullptr; ///< No shelf: the project list is unfiltered.
     }
-    return dal::activeShelfFilter("playlist"); ///< All or no playlist terms → null.
+    return dal::activeShelfFilter("playlist"); ///< No playlist terms → null.
 }
 
 } // namespace

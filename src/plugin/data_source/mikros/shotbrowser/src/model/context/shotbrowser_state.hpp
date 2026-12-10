@@ -119,14 +119,14 @@ class ShotbrowserState {
     void setResultView(ResultView view) { result_view_ = view; }
 
     /**
-     * @brief True when a shelf (including All) is selected.
-     * @return True when a shelf (including All) is selected.
+     * @brief True when a user shelf is selected.
+     * @return True when a user shelf is selected.
      */
     bool hasActiveShelf() const { return has_active_shelf_; }
 
     /**
      * @brief Active shelf filters by domain entity.
-     * @return Map of entity name to ExprNode. Empty for All.
+     * @return Map of entity name to ExprNode. Empty when no shelf is selected.
      */
     const std::map<std::string, std::shared_ptr<const pms::ExprNode>> &activeShelfFilters() const {
         return active_shelf_filters_;
@@ -142,7 +142,7 @@ class ShotbrowserState {
 
     /**
      * @brief Stores the shelf the user picked.
-     * @param filters Per-entity ExprNode map. Empty for All.
+     * @param filters Per-entity ExprNode map. Empty when the shelf adds no terms.
      */
     void setActiveShelf(std::map<std::string, std::shared_ptr<const pms::ExprNode>> filters) {
         has_active_shelf_ = true;
@@ -168,7 +168,7 @@ class ShotbrowserState {
     std::int64_t selected_asset_ = -1;    ///< Current asset, or `-1` when none.
     BrowserMode browser_mode_ = BrowserMode::Shot; ///< Left tab. `Shot` until a preference says otherwise.
     ResultView result_view_ = ResultView::Versions; ///< Right tab. `Versions` until a preference says otherwise.
-    bool has_active_shelf_ = false; ///< True after a shelf (including All) is selected.
+    bool has_active_shelf_ = false; ///< True after a user shelf is selected.
     std::map<std::string, std::shared_ptr<const pms::ExprNode>> active_shelf_filters_; ///< Active search.
     pms::Sort version_sort_ = pms::defaultVersionSort(); ///< Version list order.
 };

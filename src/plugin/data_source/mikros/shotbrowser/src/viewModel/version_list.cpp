@@ -306,7 +306,7 @@ std::shared_ptr<const pms::ExprNode> versionShelfWhere() {
     if (!dal::hasActiveShelf()) {
         return nullptr; ///< No shelf: the tree scope is enough.
     }
-    return dal::activeShelfFilter("version"); ///< All or no version terms → null.
+    return dal::activeShelfFilter("version"); ///< No version terms → null.
 }
 
 } // namespace

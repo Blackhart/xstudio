@@ -25,7 +25,7 @@ const char *kAttrsGroup = "mikros_shotbrowser_attributes";
 /**
  * @brief Builds one list row for the QML shelf tree.
  * @param shelf Shelf to publish.
- * @param section `studio` or `user`.
+ * @param section `user`.
  * @return JSON object.
  */
 nlohmann::json shelfRowJson(const poco::Shelf &shelf, const char *section) {
@@ -81,8 +81,7 @@ ShelfList::ShelfList(plugin::StandardPlugin &panel) : QObject(nullptr), panel_(p
     store_.load(panel); ///< Preferences before attributes so the first publish is complete.
     initQmlAttributes(panel);
     publishShelves();
-    publishShelfFields();
-    selectAllByDefault(); ///< Startup default. All adds no extra Where.
+    publishShelfFields(); ///< Startup leaves the selection empty, so the tree scope is the whole result.
 }
 
 void ShelfList::initQmlAttributes(plugin::StandardPlugin &panel) {
@@ -112,7 +111,6 @@ void ShelfList::publishShelves() {
         return;
     }
     nlohmann::json tree = nlohmann::json::array();
-    tree.push_back(shelfRowJson(ShelfStore::allShelf(), "studio")); ///< Project-wide All under Studio.
     for (const poco::Shelf &shelf : store_.shelves()) {
         tree.push_back(shelfRowJson(shelf, "user"));
     }
@@ -124,13 +122,6 @@ void ShelfList::clearSelection() {
     dal::clearActiveShelf();
     if (selected_shelf_) {
         selected_shelf_->set_value("");
-    }
-}
-
-void ShelfList::selectAllByDefault() {
-    selectShelf(ShelfStore::allShelfId());
-    if (selected_shelf_) {
-        selected_shelf_->set_value(ShelfStore::allShelfId(), false); ///< UI only; selectShelf already ran.
     }
 }
 
@@ -154,16 +145,6 @@ void ShelfList::selectShelf(const std::string &shelfId) {
         log::info("ui select shelf none"); ///< A cleared shelf drops the extra Where. The tree still scopes versions.
         clearSelection();
         emit onShelfSelected(); ///< The tree scope reloads with no extra Where.
-        return;
-    }
-    if (shelfId == ShelfStore::allShelfId()) {
-        const poco::Shelf all = ShelfStore::allShelf();
-        log::info(
-            "ui select shelf id=" + all.id + " name=" +
-            log::quoted(all.name)); ///< All reloads the project with no extra Where.
-        store_.setActiveId(shelfId);
-        dal::setActiveShelf({}); ///< All: no extra Where / In.
-        emit onShelfSelected();
         return;
     }
     const std::optional<poco::Shelf> shelf = store_.findById(shelfId);

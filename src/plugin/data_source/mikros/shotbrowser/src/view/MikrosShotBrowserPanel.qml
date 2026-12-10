@@ -308,15 +308,22 @@ Item {
                                 panel.treePaneWidth = width
                         }
 
-                        ShotTree {
+                        // Gradient gutter on the shelf side, same width as the pane margin
+                        // before the version list.
+                        Item {
                             anchors.fill: parent
-                            visible: panel.browserMode === "shot"
-                            query: panel.treeQuery
-                        }
+                            anchors.rightMargin: panel.panelPadding
 
-                        AssetList {
-                            anchors.fill: parent
-                            visible: panel.browserMode === "asset"
+                            ShotTree {
+                                anchors.fill: parent
+                                visible: panel.browserMode === "shot"
+                                query: panel.treeQuery
+                            }
+
+                            AssetList {
+                                anchors.fill: parent
+                                visible: panel.browserMode === "asset"
+                            }
                         }
                     }
 
@@ -325,8 +332,13 @@ Item {
                         SplitView.fillHeight: true
                         SplitView.minimumWidth: panel.shelfMin
 
-                        ShelfList {
+                        Item {
                             anchors.fill: parent
+                            anchors.leftMargin: panel.panelPadding
+
+                            ShelfList {
+                                anchors.fill: parent
+                            }
                         }
                     }
                 }

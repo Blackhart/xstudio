@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 /**
  * @file viewModel/shelf_list.hpp
- * @brief Shelf list: Studio/User rows, selection, and editor CRUD.
+ * @brief Shelf list: user rows, selection, and editor CRUD.
  */
 #pragma once
 
@@ -18,7 +18,7 @@ namespace xstudio::mikros_shotbrowser {
 /**
  * @brief View model of the named multi-entity searches (shelves).
  *
- * Publishes a JSON tree for Studio / User. Selection writes the filters into
+ * Publishes a JSON list of user shelves. Selection writes the filters into
  * the DAL and emits `onShelfSelected`. Upsert, remove, and import persist
  * through `ShelfStore`. Export writes one user shelf to a JSON file.
  */
@@ -40,7 +40,7 @@ class ShelfList : public QObject {
     void attribute_changed(const utility::Uuid &attr_uuid, int role);
 
     /**
-     * @brief Rebuilds the Shelves JSON from the store (All + user rows).
+     * @brief Rebuilds the Shelves JSON from the user shelves in the store.
      */
     void publishShelves();
 
@@ -48,13 +48,6 @@ class ShelfList : public QObject {
      * @brief Clears the selected shelf in the DAL and in the attribute.
      */
     void clearSelection();
-
-    /**
-     * @brief Selects the virtual All shelf and publishes SelectedShelf.
-     *
-     * Used at construction. All adds no extra Where.
-     */
-    void selectAllByDefault();
 
   signals:
     /**
@@ -71,7 +64,7 @@ class ShelfList : public QObject {
 
     /**
      * @brief Stores the selected shelf filters in the DAL and emits.
-     * @param shelfId Shelf id, including `"all"`.
+     * @param shelfId User shelf id, or empty to clear.
      */
     void selectShelf(const std::string &shelfId);
 
@@ -102,7 +95,7 @@ class ShelfList : public QObject {
 
     /**
      * @brief Writes one user shelf to a JSON file.
-     * @param shelfId User shelf id. `"all"` is ignored.
+     * @param shelfId User shelf id. An unknown id is ignored.
      * @param path Destination path chosen in the file dialog.
      */
     void exportShelf(const std::string &shelfId, const std::string &path);
@@ -120,7 +113,7 @@ class ShelfList : public QObject {
 
     plugin::StandardPlugin &panel_; ///< Panel that owns attributes and prefs.
     ShelfStore store_;              ///< User shelves in memory and on disk.
-    module::JsonAttribute *shelves_ = nullptr;        ///< Studio/User tree for QML.
+    module::JsonAttribute *shelves_ = nullptr;        ///< User shelves for QML.
     module::StringAttribute *selected_shelf_ = nullptr; ///< Selected shelf id.
     module::JsonAttribute *shelf_fields_ = nullptr;   ///< Filterable fields for the editor.
     module::JsonAttribute *upsert_shelf_ = nullptr;   ///< Write a shelf object to create/update.
