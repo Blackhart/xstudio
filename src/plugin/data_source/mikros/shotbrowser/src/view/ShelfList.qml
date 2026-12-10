@@ -119,15 +119,27 @@ Item {
         return "No shelves"
     }
 
+    function selectedIds() {
+        const raw = selectedShelf.value
+        if (!Array.isArray(raw))
+            return []
+        const ids = []
+        for (let i = 0; i < raw.length; i++)
+            ids.push(String(raw[i]))
+        return ids
+    }
+
     function chooseShelf(id) {
         if (!id)
             return
-        // A second click clears the shelf. The tree scope stays, with no extra Where.
-        if (String(selectedShelf.value ?? "") === String(id)) {
-            selectedShelf.value = ""
-            return
-        }
-        selectedShelf.value = id
+        const ids = shelves.selectedIds()
+        const key = String(id)
+        const index = ids.indexOf(key)
+        if (index >= 0)
+            ids.splice(index, 1) ///< A second click drops this shelf. The others stay.
+        else
+            ids.push(key)
+        selectedShelf.value = ids
     }
 
     // Track which user shelf is under the cursor during a grip drag.
@@ -243,7 +255,7 @@ Item {
             readonly property int depth: modelData && modelData.depth !== undefined
                                          ? modelData.depth : 0
             readonly property real indent: depth * (XsStyleSheet.widgetStdHeight / 1.2)
-            readonly property bool chosen: isShelf && shelfId === String(selectedShelf.value ?? "")
+            readonly property bool chosen: isShelf && shelves.selectedIds().indexOf(shelfId) >= 0
             readonly property bool showActions: isShelf && editable && rowHover.hovered
             readonly property bool isDragging: shelves.draggingShelfId === line.shelfId
             readonly property int userIndex: line.editable && line.isShelf

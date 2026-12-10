@@ -89,20 +89,27 @@ class ShelfStore {
     std::optional<poco::Shelf> importShelf(const std::string &path) const;
 
     /**
-     * @brief Id of the shelf currently selected in the list.
-     * @return Selected id, or empty when none.
+     * @brief Ids of the shelves currently checked, in click order.
+     * @return Selected ids. Empty when none.
      */
-    const std::string &activeId() const { return active_id_; }
+    const std::vector<std::string> &activeIds() const { return active_ids_; }
 
     /**
-     * @brief Remembers which shelf is selected.
-     * @param id Shelf id, or empty to clear.
+     * @brief True when this shelf is checked.
+     * @param id Shelf id.
+     * @return True when `id` is in the active set.
      */
-    void setActiveId(std::string id);
+    bool hasActive(const std::string &id) const;
+
+    /**
+     * @brief Replaces the checked set.
+     * @param ids Shelf ids in click order, or empty to clear.
+     */
+    void setActiveIds(std::vector<std::string> ids);
 
   private:
     std::vector<poco::Shelf> shelves_; ///< User shelves only.
-    std::string active_id_;            ///< Selected shelf id, or empty.
+    std::vector<std::string> active_ids_; ///< Checked shelf ids, in click order.
 };
 
 } // namespace xstudio::mikros_shotbrowser

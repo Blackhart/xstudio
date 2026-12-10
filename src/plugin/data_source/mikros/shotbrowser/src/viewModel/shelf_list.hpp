@@ -12,15 +12,17 @@ using namespace xstudio;
 #include <QObject>
 
 #include <string>
+#include <vector>
 
 namespace xstudio::mikros_shotbrowser {
 
 /**
  * @brief View model of the named multi-entity searches (shelves).
  *
- * Publishes a JSON list of user shelves. Selection writes the filters into
- * the DAL and emits `onShelfSelected`. Upsert, remove, and import persist
- * through `ShelfStore`. Export writes one user shelf to a JSON file.
+ * Publishes a JSON list of user shelves. Checked shelves are combined with
+ * `and` per entity, written into the DAL, and signaled with `onShelfSelected`.
+ * Upsert, remove, and import persist through `ShelfStore`. Export writes one
+ * user shelf to a JSON file.
  */
 class ShelfList : public QObject {
     Q_OBJECT
@@ -45,7 +47,7 @@ class ShelfList : public QObject {
     void publishShelves();
 
     /**
-     * @brief Clears the selected shelf in the DAL and in the attribute.
+     * @brief Clears every checked shelf in the DAL and in the attribute.
      */
     void clearSelection();
 
@@ -63,10 +65,16 @@ class ShelfList : public QObject {
     void initQmlAttributes(plugin::StandardPlugin &panel);
 
     /**
-     * @brief Stores the selected shelf filters in the DAL and emits.
-     * @param shelfId User shelf id, or empty to clear.
+     * @brief Stores the checked shelves in the DAL and emits.
+     * @param shelfIds Ids in click order. Unknown ids are dropped. Empty clears.
      */
-    void selectShelf(const std::string &shelfId);
+    void selectShelves(const std::vector<std::string> &shelfIds);
+
+    /**
+     * @brief Writes the checked ids into SelectedShelf.
+     * @param notify False when the caller applies the set itself.
+     */
+    void publishSelectedIds(bool notify);
 
     /**
      * @brief Parses UpsertShelf JSON, saves, and republishes.
@@ -114,7 +122,7 @@ class ShelfList : public QObject {
     plugin::StandardPlugin &panel_; ///< Panel that owns attributes and prefs.
     ShelfStore store_;              ///< User shelves in memory and on disk.
     module::JsonAttribute *shelves_ = nullptr;        ///< User shelves for QML.
-    module::StringAttribute *selected_shelf_ = nullptr; ///< Selected shelf id.
+    module::JsonAttribute *selected_shelf_ = nullptr; ///< Checked shelf ids for QML.
     module::JsonAttribute *shelf_fields_ = nullptr;   ///< Filterable fields for the editor.
     module::JsonAttribute *upsert_shelf_ = nullptr;   ///< Write a shelf object to create/update.
     module::StringAttribute *remove_shelf_ = nullptr; ///< Write an id to delete.

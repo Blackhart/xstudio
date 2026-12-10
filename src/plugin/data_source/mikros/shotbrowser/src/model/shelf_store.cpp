@@ -127,9 +127,9 @@ void ShelfStore::remove(const std::string &id) {
             shelves_.end(),
             [&id](const poco::Shelf &row) { return row.id == id; }),
         shelves_.end());
-    if (active_id_ == id) {
-        active_id_.clear();
-    }
+    active_ids_.erase(
+        std::remove(active_ids_.begin(), active_ids_.end(), id),
+        active_ids_.end());
 }
 
 bool ShelfStore::moveTo(const std::string &id, std::size_t toIndex) {
@@ -214,6 +214,10 @@ std::optional<poco::Shelf> ShelfStore::findById(const std::string &id) const {
     return std::nullopt;
 }
 
-void ShelfStore::setActiveId(std::string id) { active_id_ = std::move(id); }
+bool ShelfStore::hasActive(const std::string &id) const {
+    return std::find(active_ids_.begin(), active_ids_.end(), id) != active_ids_.end();
+}
+
+void ShelfStore::setActiveIds(std::vector<std::string> ids) { active_ids_ = std::move(ids); }
 
 } // namespace xstudio::mikros_shotbrowser

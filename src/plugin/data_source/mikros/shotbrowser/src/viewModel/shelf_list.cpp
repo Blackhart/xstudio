@@ -16,6 +16,7 @@
 #include <exception>
 #include <map>
 #include <memory>
+#include <vector>
 
 namespace xstudio::mikros_shotbrowser {
 namespace {
@@ -75,6 +76,65 @@ std::map<std::string, std::shared_ptr<const pms::ExprNode>> filtersFromJson(
     return out;
 }
 
+/**
+ * @brief Reads shelf ids from the SelectedShelf attribute.
+ * @param value JSON array of strings.
+ * @return Ids in click order. Empty when the value is not an array.
+ */
+std::vector<std::string> idsFromJson(const nlohmann::json &value) {
+    std::vector<std::string> ids;
+    if (!value.is_array()) {
+        return ids;
+    }
+    for (const nlohmann::json &entry : value) {
+        if (!entry.is_string()) {
+            continue;
+        }
+        const std::string id = entry.get<std::string>();
+        if (!id.empty()) {
+            ids.push_back(id);
+        }
+    }
+    return ids;
+}
+
+/**
+ * @brief Requires both trees.
+ * @param left Tree already stored for this entity.
+ * @param right Tree from the shelf just added.
+ * @return Group node `and`.
+ */
+std::shared_ptr<const pms::ExprNode> andNodes(
+    const std::shared_ptr<const pms::ExprNode> &left,
+    const std::shared_ptr<const pms::ExprNode> &right) {
+    auto group = std::make_shared<pms::ExprNode>();
+    group->op = pms::ExprOp::And;
+    group->kind = pms::ExprKind::Group;
+    group->args = {left, right}; ///< Both shelves must match this entity.
+    return group;
+}
+
+/**
+ * @brief Folds every selected shelf into one map.
+ * @param shelves One filter map per checked shelf, in click order.
+ * @return Entity name to ExprNode. Same entity becomes an `and`.
+ */
+std::map<std::string, std::shared_ptr<const pms::ExprNode>> mergeShelfFilters(
+    const std::vector<std::map<std::string, std::shared_ptr<const pms::ExprNode>>> &shelves) {
+    std::map<std::string, std::shared_ptr<const pms::ExprNode>> merged;
+    for (const auto &filters : shelves) {
+        for (const auto &entry : filters) {
+            const auto found = merged.find(entry.first);
+            if (found == merged.end()) {
+                merged.emplace(entry.first, entry.second);
+            } else {
+                found->second = andNodes(found->second, entry.second);
+            }
+        }
+    }
+    return merged;
+}
+
 } // namespace
 
 ShelfList::ShelfList(plugin::StandardPlugin &panel) : QObject(nullptr), panel_(panel) {
@@ -87,7 +147,8 @@ ShelfList::ShelfList(plugin::StandardPlugin &panel) : QObject(nullptr), panel_(p
 void ShelfList::initQmlAttributes(plugin::StandardPlugin &panel) {
     shelves_ = panel.add_json_attribute("Shelves", "Shelves", nlohmann::json::array());
     shelves_->expose_in_ui_attrs_group(kAttrsGroup);
-    selected_shelf_ = panel.add_string_attribute("SelectedShelf", "SelectedShelf", "");
+    selected_shelf_ = panel.add_json_attribute(
+        "SelectedShelf", "SelectedShelf", nlohmann::json::array());
     selected_shelf_->expose_in_ui_attrs_group(kAttrsGroup);
     shelf_fields_ =
         panel.add_json_attribute("ShelfFields", "ShelfFields", nlohmann::json::array());
@@ -118,11 +179,20 @@ void ShelfList::publishShelves() {
 }
 
 void ShelfList::clearSelection() {
-    store_.setActiveId({});
+    store_.setActiveIds({});
     dal::clearActiveShelf();
-    if (selected_shelf_) {
-        selected_shelf_->set_value("");
+    publishSelectedIds(false); ///< UI only; the caller emits onShelfSelected.
+}
+
+void ShelfList::publishSelectedIds(bool notify) {
+    if (!selected_shelf_) {
+        return;
     }
+    nlohmann::json ids = nlohmann::json::array();
+    for (const std::string &id : store_.activeIds()) {
+        ids.push_back(id);
+    }
+    selected_shelf_->set_value(utility::JsonStore(std::move(ids)), notify);
 }
 
 void ShelfList::publishShelfFields() {
@@ -140,26 +210,30 @@ void ShelfList::publishShelfFields() {
     shelf_fields_->set_value(utility::JsonStore(fields));
 }
 
-void ShelfList::selectShelf(const std::string &shelfId) {
-    if (shelfId.empty()) {
-        log::info("ui select shelf none"); ///< A cleared shelf drops the extra Where. The tree still scopes versions.
-        clearSelection();
-        emit onShelfSelected(); ///< The tree scope reloads with no extra Where.
+void ShelfList::selectShelves(const std::vector<std::string> &shelfIds) {
+    std::vector<std::map<std::string, std::shared_ptr<const pms::ExprNode>>> filters;
+    std::vector<std::string> kept;
+    for (const std::string &shelfId : shelfIds) {
+        const std::optional<poco::Shelf> shelf = store_.findById(shelfId);
+        if (!shelf) {
+            continue; ///< A deleted id must not stay in the active set.
+        }
+        try {
+            filters.push_back(filtersFromJson(shelf->filters));
+        } catch (const std::exception &) {
+            return; ///< Bad JSON: leave the previous selection alone.
+        }
+        kept.push_back(shelfId);
+    }
+    store_.setActiveIds(kept);
+    if (kept.empty()) {
+        log::info("ui select shelf none"); ///< No shelf: the tree scope is enough.
+        dal::clearActiveShelf();
+        emit onShelfSelected();
         return;
     }
-    const std::optional<poco::Shelf> shelf = store_.findById(shelfId);
-    if (!shelf) {
-        return;
-    }
-    store_.setActiveId(shelfId);
-    try {
-        dal::setActiveShelf(filtersFromJson(shelf->filters));
-    } catch (const std::exception &) {
-        return; ///< Bad JSON: leave the previous selection alone.
-    }
-    log::info(
-        "ui select shelf id=" + shelf->id + " name=" +
-        log::quoted(shelf->name)); ///< The shelf Where reloads the result pane.
+    dal::setActiveShelf(mergeShelfFilters(filters)); ///< One map, and per entity.
+    log::info("ui select shelves count=" + std::to_string(kept.size()));
     emit onShelfSelected();
 }
 
@@ -189,30 +263,23 @@ void ShelfList::upsertFromJson(const nlohmann::json &payload) {
     const std::string savedId = store_.upsert(std::move(shelf));
     store_.save(panel_);
     publishShelves();
-    if (!savedId.empty() && store_.activeId() == savedId) {
+    if (!savedId.empty() && store_.hasActive(savedId)) {
         if (const std::optional<poco::Shelf> saved = store_.findById(savedId)) {
             log::info(
                 "ui save shelf id=" + saved->id + " name=" +
                 log::quoted(saved->name)); ///< The displayed shelf changed, so results reload.
         }
-        selectShelf(savedId); ///< Keep the DAL Where in sync with the edited filters.
+        selectShelves(store_.activeIds()); ///< The edited shelf stays with the others.
     }
 }
 
 void ShelfList::removeShelf(const std::string &shelfId) {
-    const bool displayed = store_.activeId() == shelfId;
-    store_.remove(shelfId);
+    const bool displayed = store_.hasActive(shelfId);
+    store_.remove(shelfId); ///< Drops the id from the checked set.
     store_.save(panel_);
-    if (store_.activeId().empty()) {
-        if (displayed) {
-            // The displayed shelf is gone, so results clear.
-            log::info("ui remove shelf id=" + shelfId);
-        }
-        dal::clearActiveShelf();
-        if (selected_shelf_) {
-            selected_shelf_->set_value("");
-        }
-        emit onShelfSelected();
+    if (displayed) {
+        publishSelectedIds(false); ///< The attribute matches the set without a second apply.
+        selectShelves(store_.activeIds());
     }
     publishShelves();
 }
@@ -267,7 +334,7 @@ void ShelfList::attribute_changed(const utility::Uuid &attr_uuid, int role) {
         return;
     }
     if (selected_shelf_ && attr_uuid == selected_shelf_->uuid()) {
-        selectShelf(selected_shelf_->value());
+        selectShelves(idsFromJson(selected_shelf_->value()));
         return;
     }
     if (upsert_shelf_ && attr_uuid == upsert_shelf_->uuid()) {
