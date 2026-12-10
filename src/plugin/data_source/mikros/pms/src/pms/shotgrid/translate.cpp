@@ -668,30 +668,48 @@ nlohmann::json shotgridFiltersFromIr(
         filters =
             filters.empty() ? std::move(where) : andCombine(std::move(filters), std::move(where));
     }
-    if (ir.limit && ir.cursor) {
-        std::int64_t afterId = 0;
-        try {
-            afterId = std::stoll(*ir.cursor);
-        } catch (const std::exception &) {
-            throw Error("shotgrid: cursor must be an integer id");
-        }
-        const ShotGridSchemaField *idField = schema->findField("id");
-        if (!idField) {
-            throw Error("shotgrid: entity \"" + ir.entity + "\" has no id field");
-        }
-        nlohmann::json cursorFilter =
-            nlohmann::json::array({idField->shotgrid, "greater_than", afterId});
-        filters = filters.empty()
-                      ? nlohmann::json{
-                            {"logical_operator", "and"},
-                            {"conditions", nlohmann::json::array({cursorFilter})}}
-                      : andCombine(std::move(filters), std::move(cursorFilter));
-    }
     // No criterion. The backend sends `filters: []`. An empty object is not a hash filter.
     if (filters.empty()) {
         return nullptr;
     }
     return filters;
+}
+
+std::string shotgridSortParameter(const Sort &sort) {
+    struct Field {
+        const char *entity;
+        const char *key;
+        const char *path;
+        bool tieBreak;
+    };
+    static constexpr Field kFields[] = {
+        {"version", "id", "id", false},
+        {"version", "name", "code", true},
+        {"version", "created_at", "created_at", true},
+        {"shot", "id", "entity.Shot.id", true},
+        {"shot", "name", "entity.Shot.code", true},
+        {"shot", "cut_order", "entity.Shot.sg_cut_order", true},
+        {"asset", "id", "entity.Asset.id", true},
+        {"asset", "name", "entity.Asset.code", true},
+        {"sequence", "id", "entity.Shot.sg_sequence.Sequence.id", true},
+        {"sequence", "name", "entity.Shot.sg_sequence.Sequence.code", true},
+        {"sequence", "sequence_order", "entity.Shot.sg_sequence.Sequence.sg_sequence_order", true},
+    };
+    const Field *field = nullptr;
+    for (const Field &candidate : kFields) {
+        if (sort.entity == candidate.entity && sort.key == candidate.key) {
+            field = &candidate;
+            break;
+        }
+    }
+    if (!field) {
+        throw Error("shotgrid: sort field is not allowed");
+    }
+    std::string parameter = sort.descending ? std::string("-") + field->path : field->path;
+    if (field->tieBreak) {
+        parameter += sort.descending ? ",-id" : ",id"; ///< Equal values keep a stable page edge.
+    }
+    return parameter;
 }
 
 std::vector<std::string> shotgridFieldNames(

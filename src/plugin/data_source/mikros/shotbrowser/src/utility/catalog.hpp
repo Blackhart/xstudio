@@ -76,6 +76,7 @@ struct CatalogLoadRequest {
     std::optional<std::string> cursor; ///< Continuation for Version / PlaylistTree / Asset pages. Empty for the first page.
     std::optional<std::string> name_or_id; ///< One id or name tokens. Spaces separate substrings that must all appear.
     std::shared_ptr<const pms::ExprNode> where; ///< Optional shelf Where for Version / Playlist entity.
+    pms::Sort sort = pms::defaultVersionSort(); ///< Version list order. Ignored by the other catalogs.
 };
 
 /**

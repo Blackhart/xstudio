@@ -394,17 +394,39 @@ TEST_CASE("filters for shot in project inherit through sequence") {
     CHECK(filters[2]["id"] == 1);
 }
 
-TEST_CASE("filters include greater_than cursor when limit is set") {
+TEST_CASE("cursor does not add a filter") {
     const ShotGridMapping mapping = filledMapping();
     Ir ir = Project().Limit(5).After("10").ir();
     ir.op = Op::Find;
     const nlohmann::json filters = shotgridFiltersFromIr(ir, mapping);
-    REQUIRE(filters.is_object());
-    CHECK(filters["logical_operator"] == "and");
-    REQUIRE(filters["conditions"].size() == 1);
-    CHECK(filters["conditions"][0][0] == "id");
-    CHECK(filters["conditions"][0][1] == "greater_than");
-    CHECK(filters["conditions"][0][2] == 10);
+    CHECK(filters.is_null());
+}
+
+TEST_CASE("version name sort is code then id") {
+    const Sort sort{"version", "name", false};
+    CHECK(shotgridSortParameter(sort) == "code,id");
+}
+
+TEST_CASE("shot cut order sort descends with an id tie break") {
+    const Sort sort{"shot", "cut_order", true};
+    CHECK(shotgridSortParameter(sort) == "-entity.Shot.sg_cut_order,-id");
+}
+
+TEST_CASE("sequence name sort follows the shot sequence link") {
+    const Sort sort{"sequence", "name", false};
+    CHECK(shotgridSortParameter(sort) == "entity.Shot.sg_sequence.Sequence.code,id");
+}
+
+TEST_CASE("version id sort has no extra tie break") {
+    CHECK(shotgridSortParameter(Sort{"version", "id", false}) == "id");
+    CHECK(shotgridSortParameter(Sort{"version", "id", true}) == "-id");
+}
+
+TEST_CASE("an unknown sort field is rejected") {
+    CHECK_THROWS_WITH_AS(
+        shotgridSortParameter(Sort{"version", "status", false}),
+        "shotgrid: sort field is not allowed",
+        Error);
 }
 
 TEST_CASE("record maps attributes to domain fields") {

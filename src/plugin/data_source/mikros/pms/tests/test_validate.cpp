@@ -337,6 +337,44 @@ TEST_CASE("validate rejects a zero limit and a cursor without limit") {
     CHECK_NOTHROW(validate(ir, loaded));
 }
 
+TEST_CASE("validate rejects a cursor that is not a page number") {
+    const Schema loaded = schema();
+    Ir ir;
+    ir.op = Op::Find;
+    ir.entity = "project";
+    ir.limit = 5;
+    ir.cursor = std::string("abc");
+    CHECK_THROWS_WITH_AS(validate(ir, loaded), "cursor must be a page number", Error);
+
+    ir.cursor = std::string("0");
+    CHECK_THROWS_WITH_AS(validate(ir, loaded), "cursor must be a page number", Error);
+
+    ir.cursor = std::string("01");
+    CHECK_THROWS_WITH_AS(validate(ir, loaded), "cursor must be a page number", Error);
+}
+
+TEST_CASE("validate rejects a sort field that is not allowed") {
+    const Schema loaded = schema();
+    Ir ir;
+    ir.op = Op::Find;
+    ir.entity = "version";
+    ir.sort = Sort{"version", "status", false};
+    CHECK_THROWS_WITH_AS(validate(ir, loaded), "sort field is not allowed", Error);
+
+    ir.entity = "project";
+    ir.sort = Sort{"version", "name", false};
+    CHECK_THROWS_WITH_AS(validate(ir, loaded), "sort field is not allowed", Error);
+
+    ir.op = Op::Count;
+    ir.entity = "version";
+    ir.sort = Sort{"version", "name", false};
+    CHECK_THROWS_WITH_AS(validate(ir, loaded), "sort is only valid on find", Error);
+
+    ir.op = Op::Find;
+    ir.sort = Sort{"shot", "name", true};
+    CHECK_NOTHROW(validate(ir, loaded));
+}
+
 TEST_CASE("validate accepts count and rejects its pagination") {
     const Schema loaded = schema();
     Ir ir;

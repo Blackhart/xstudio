@@ -454,7 +454,11 @@ std::string ShotGridBackend::appendFields(
     return url;
 }
 
-std::string ShotGridBackend::appendSort(std::string url, const ShotGridSchema &schema) const {
+std::string ShotGridBackend::appendSort(
+    std::string url, const ShotGridSchema &schema, const Ir &ir) const {
+    if (ir.sort) {
+        return url + "&sort=" + shotgridSortParameter(*ir.sort); ///< Version menu order.
+    }
     const ShotGridSchemaField *idField = schema.findField("id");
     return url + "&sort=" + (idField ? idField->shotgrid : "id");
 }
@@ -463,7 +467,9 @@ std::string ShotGridBackend::appendPage(std::string url, const Ir &ir) const {
     const int pageSize = ir.limit && *ir.limit < static_cast<std::size_t>(kMaxPageSize)
                              ? static_cast<int>(*ir.limit)
                              : kMaxPageSize;
-    return url + "&page%5Bsize%5D=" + std::to_string(pageSize) + "&page%5Bnumber%5D=1";
+    const std::size_t number = pageNumber(ir.cursor); ///< Empty cursor is page 1.
+    return url + "&page%5Bsize%5D=" + std::to_string(pageSize) + "&page%5Bnumber%5D=" +
+           std::to_string(number);
 }
 
 void ShotGridBackend::logSearch(const std::string &url, const nlohmann::json &body) const {
@@ -518,8 +524,8 @@ Page ShotGridBackend::readRecords(
     for (const nlohmann::json &row : payload["data"]) {
         page.rows.push_back(shotgridRecordFromJson(row, schema));
     }
-    if (ir.limit && !page.rows.empty() && page.rows.size() == *ir.limit) {
-        page.next_cursor = std::to_string(std::get<std::int64_t>(page.rows.back().at("id")));
+    if (ir.limit && page.rows.size() == *ir.limit) {
+        page.next_cursor = std::to_string(pageNumber(ir.cursor) + 1); ///< Full page: ask for the next number.
     }
     return page;
 }
@@ -536,7 +542,7 @@ Page ShotGridBackend::find(const Ir &ir) {
     connectIfNeeded();
     std::string url = buildEntityUrl(schema);
     url = appendFields(url, schema, ir);
-    url = appendSort(url, schema);
+    url = appendSort(url, schema, ir);
     url = appendPage(url, ir);
     const nlohmann::json body = buildRequestBody(ir);
     const httplib::Result response = postSearch(url, body);

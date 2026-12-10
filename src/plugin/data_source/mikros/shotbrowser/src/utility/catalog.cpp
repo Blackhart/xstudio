@@ -266,7 +266,8 @@ void executeCatalogLoad(const CatalogLoadRequest &request) {
             parents.assetId,
             std::nullopt,
             request.name_or_id,
-            request.where);
+            request.where,
+            request.sort);
         nlohmann::json body;
         body["rows"] = static_cast<nlohmann::json>(rowsToJson(page.rows));
         if (page.next_cursor) {

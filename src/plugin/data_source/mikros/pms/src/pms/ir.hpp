@@ -5,6 +5,7 @@
  */
 #pragma once
 
+#include "pms/sort.hpp"
 #include "pms/value.hpp"
 
 #include <cstddef>
@@ -98,7 +99,8 @@ struct Ir {
     std::shared_ptr<const ExprNode> in;    ///< Parent field filter tree, or null.
     std::shared_ptr<const ExprNode> where; ///< Field filter tree, or null.
     std::optional<std::size_t> limit;      ///< Page size when set. Empty means every match.
-    std::optional<std::string> cursor;     ///< Keyset cursor from a prior Page::next_cursor.
+    std::optional<std::string> cursor;     ///< Next page number from a prior Page::next_cursor.
+    std::optional<Sort> sort;              ///< Version order. Empty means the backend sorts by id.
     /**
      * @brief Domain field keys to load on find. Empty means every mapped field.
      *

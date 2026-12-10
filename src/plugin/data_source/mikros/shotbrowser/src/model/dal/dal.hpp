@@ -163,6 +163,18 @@ void clearActiveShelf();
 void setActiveShelf(std::map<std::string, std::shared_ptr<const pms::ExprNode>> filters);
 
 /**
+ * @brief Version list order.
+ * @return The sort last stored. The default is `version.id` ascending.
+ */
+const pms::Sort &versionSort();
+
+/**
+ * @brief Remembers the version list order.
+ * @param sort Field and direction from the sort menu.
+ */
+void setVersionSort(pms::Sort sort);
+
+/**
  * @brief One schema field the shelf editor may use in a term.
  */
 struct FilterableField {
@@ -295,6 +307,8 @@ RowPage<poco::Playlist> findPlaylists(
  * @param assetId Optional asset `id`.
  * @param playlistId Optional playlist `id`.
  * @param nameOrId Optional exact id (one all-digit token) or name tokens. Spaces separate substrings that must all appear.
+ * @param where Optional shelf Where on version.
+ * @param sort Version list order. The default is `version.id` ascending.
  * @return Page of list elements. Empty when none match or the lookup fails.
  */
 RowPage<poco::VersionListElement> findVersionListElements(
@@ -306,7 +320,8 @@ RowPage<poco::VersionListElement> findVersionListElements(
     std::optional<std::int64_t> assetId = std::nullopt,
     std::optional<std::int64_t> playlistId = std::nullopt,
     std::optional<std::string> nameOrId = std::nullopt,
-    std::shared_ptr<const pms::ExprNode> where = nullptr);
+    std::shared_ptr<const pms::ExprNode> where = nullptr,
+    pms::Sort sort = pms::defaultVersionSort());
 
 /**
  * @brief Version membership of one playlist from its `versions` links field.

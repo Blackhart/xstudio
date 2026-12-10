@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 /**
  * @file model/context/shotbrowser_state.hpp
- * @brief Selected ids, the left tab, and the right tab.
+ * @brief Selected ids, the left tab, the right tab, and the version sort.
  *
  * `dal.hpp` includes this header so a screen can name the enums.
  * Only `dal.cpp` uses `ShotbrowserState`.
@@ -149,6 +149,18 @@ class ShotbrowserState {
         active_shelf_filters_ = std::move(filters);
     }
 
+    /**
+     * @brief Version list order.
+     * @return The sort last stored. The default is `version.id` ascending.
+     */
+    const pms::Sort &versionSort() const { return version_sort_; }
+
+    /**
+     * @brief Remembers the version list order.
+     * @param sort Field and direction from the sort menu.
+     */
+    void setVersionSort(pms::Sort sort) { version_sort_ = std::move(sort); }
+
   private:
     std::int64_t selected_project_ = -1;  ///< Current project, or `-1` for None.
     std::int64_t selected_sequence_ = -1; ///< Current sequence, or `-1` when none.
@@ -158,6 +170,7 @@ class ShotbrowserState {
     ResultView result_view_ = ResultView::Versions; ///< Right tab. `Versions` until a preference says otherwise.
     bool has_active_shelf_ = false; ///< True after a shelf (including All) is selected.
     std::map<std::string, std::shared_ptr<const pms::ExprNode>> active_shelf_filters_; ///< Active search.
+    pms::Sort version_sort_ = pms::defaultVersionSort(); ///< Version list order.
 };
 
 } // namespace xstudio::mikros_shotbrowser

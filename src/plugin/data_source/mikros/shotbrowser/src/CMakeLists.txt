@@ -26,6 +26,7 @@ set(SOURCES
 	viewModel/version_card.cpp
 	viewModel/version_list_model.cpp
 	viewModel/version_list.cpp
+	viewModel/version_sort.cpp
 	viewModel/playlist_card.cpp
 	viewModel/playlist_rows_model.cpp
 	viewModel/playlist_tree.cpp
@@ -86,6 +87,7 @@ qt_add_qml_module(${PROJECT_NAME}
 		view/ShelfEditPopup.qml
 		view/ShelfMenu.qml
 		view/VersionList.qml
+		view/VersionSortMenu.qml
 		view/VersionCard.qml
 		view/PlaylistTree.qml
 		view/PlaylistCard.qml

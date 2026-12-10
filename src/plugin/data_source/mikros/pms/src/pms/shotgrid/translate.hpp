@@ -47,6 +47,18 @@ nlohmann::json shotgridFiltersFromIr(
     const FieldSchemaResolve &fieldSchema = {});
 
 /**
+ * @brief Builds the ShotGrid `sort` query value for a version order.
+ *
+ * A descending field is prefixed with `-`. Every field except `version.id`
+ * is followed by `,id` (or `,-id`) so two equal values keep a stable page edge.
+ *
+ * @param sort Version-list order. The field must be allowed.
+ * @return The `sort` parameter, without the `sort=` key.
+ * @throw Error When the field is not one of the version-list sort fields.
+ */
+std::string shotgridSortParameter(const Sort &sort);
+
+/**
  * @brief Lists ShotGrid attribute names to request for an entity.
  * @param schema ShotGrid schema for the queried entity.
  * @param domainFields Domain keys to keep, or null for every mapped field.

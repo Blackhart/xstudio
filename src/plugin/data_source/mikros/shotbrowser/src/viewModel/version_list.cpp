@@ -329,6 +329,7 @@ void VersionList::loadVersionsAsync() {
     request.asset = parents.assetId;
     request.name_or_id = nameOrId;
     request.where = where;
+    request.sort = dal::versionSort(); ///< Captured with the page so a later menu change does not rewrite it.
     request.generation = version_request_id_; ///< The worker stops before the next find when this moves.
     launchCatalogLoad(panel_.system(), std::move(request));
     CatalogLoadRequest counts =
@@ -366,6 +367,7 @@ void VersionList::loadMoreVersionsAsync() {
     request.cursor = next_cursor_;
     request.name_or_id = activeSearchQuery();
     request.where = versionShelfWhere();
+    request.sort = dal::versionSort(); ///< Same order as the pages already on screen.
     request.generation = version_request_id_; ///< Drop the page when clearVersions moves the id.
     launchCatalogLoad(panel_.system(), std::move(request));
 }

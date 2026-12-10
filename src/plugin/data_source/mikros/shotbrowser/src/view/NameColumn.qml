@@ -21,6 +21,7 @@ ColumnLayout {
     property string footerText: ""
     property bool customFooter: false
     property bool resultSwitcher: false
+    property bool sortMenu: false ///< Version list only. The sort button sits in the search bar.
     property string resultMode: "versions"
     property int switcherHeight: XsStyleSheet.widgetStdHeight + 4
     property int switcherSpacing: 2
@@ -176,6 +177,14 @@ ColumnLayout {
                 text = ""
                 column.searchSubmitted("") ///< Clear also reloads without a filter.
             }
+        }
+
+        Loader {
+            active: column.sortMenu
+            visible: column.sortMenu
+            Layout.preferredWidth: item ? item.implicitWidth : 0
+            Layout.fillHeight: true
+            source: "VersionSortMenu.qml"
         }
     }
 

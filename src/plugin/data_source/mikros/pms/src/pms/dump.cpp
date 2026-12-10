@@ -246,6 +246,10 @@ std::string dump(const Ir &ir) {
     if (ir.cursor) {
         out << "cursor: \"" << escape(*ir.cursor) << "\"\n";
     }
+    if (ir.sort) {
+        out << "sort: " << ir.sort->entity << '.' << ir.sort->key
+            << (ir.sort->descending ? " desc\n" : " asc\n");
+    }
     if (ir.fields) {
         out << "fields:";
         for (const std::string &key : *ir.fields) {

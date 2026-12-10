@@ -19,8 +19,9 @@ namespace pms {
  * src/pms/fake/ (see pms/dev/). ShotGridBackend lives under src/pms/shotgrid/.
  * This interface never sees ShotGrid names.
  *
- * When `ir.limit` is set, find() returns one keyset page and may set
- * `next_cursor`. When `limit` is absent, find() returns every matching row and
+ * When `ir.limit` is set, find() returns one numbered page and may set
+ * `next_cursor` to the next page number. When `limit` is absent, find() returns
+ * every matching row and
  * leaves `next_cursor` empty. count() never takes a limit or cursor.
  */
 class Backend {

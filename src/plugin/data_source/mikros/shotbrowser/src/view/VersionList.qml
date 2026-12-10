@@ -96,6 +96,7 @@ Item {
         id: versionColumn
         anchors.fill: parent
         resultSwitcher: true
+        sortMenu: true
         switcherHeight: versions.switcherHeight
         switcherSpacing: versions.switcherSpacing
         resultMode: versions.resultMode

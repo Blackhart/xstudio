@@ -217,6 +217,15 @@ TEST_CASE("without fields the dump omits the projection line") {
     CHECK(dump(ir).find("fields:") == std::string::npos);
 }
 
+TEST_CASE("order by dumps the version sort") {
+    const Ir ir = Version().OrderBy("shot", "name", true).ir();
+    REQUIRE(ir.sort.has_value());
+    CHECK(ir.sort->entity == "shot");
+    CHECK(ir.sort->key == "name");
+    CHECK(ir.sort->descending);
+    CHECK(dump(ir).find("sort: shot.name desc\n") != std::string::npos);
+}
+
 TEST_CASE("fields by key includes links and always keeps id and name") {
     const Ir ir = Sequence().Fields(std::vector<std::string>{"shots"}).ir();
     REQUIRE(ir.fields.has_value());

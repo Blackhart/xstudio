@@ -26,7 +26,8 @@
  * @brief Domain query language for production tracking.
  *
  * A query is built from a generated function such as Project(), then executed
- * with find(). Limit() and After() on the same query select a page. Callers may
+ * with find(). Limit() and After() on the same query select a numbered page.
+ * Callers may
  * use a local Session or the process-wide `sharedSession()` (schema + cache)
  * that Mikros plugins share. It is not a user login.
  */

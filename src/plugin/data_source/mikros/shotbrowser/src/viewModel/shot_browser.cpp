@@ -11,6 +11,7 @@
 #include "viewModel/shelf_list.hpp"
 #include "viewModel/shot_tree.hpp"
 #include "viewModel/version_list.hpp"
+#include "viewModel/version_sort.hpp"
 
 #include "model/log.hpp"
 
@@ -157,6 +158,7 @@ void ShotBrowser::initScreens() {
     shot_tree_ = std::make_unique<ShotTree>(panel_);
     asset_list_ = std::make_unique<AssetList>(panel_);
     shelf_list_ = std::make_unique<ShelfList>(panel_);
+    version_sort_ = std::make_unique<VersionSort>(panel_);
     version_list_ = std::make_unique<VersionList>(panel_);
     playlist_tree_ = std::make_unique<PlaylistTree>(panel_);
 }
@@ -233,6 +235,16 @@ void ShotBrowser::initSignals() {
             version_list_->loadVersionsAsync();
             playlist_tree_->clearPlaylists();
             playlist_tree_->loadPlaylistListAsync();
+        },
+        Qt::DirectConnection);
+    // Sort picked: reload versions from the first page. Playlists keep link order.
+    QObject::connect(
+        version_sort_.get(),
+        &VersionSort::onVersionSortSelected,
+        this,
+        [this]() {
+            version_list_->clearVersions();
+            version_list_->loadVersionsAsync();
         },
         Qt::DirectConnection);
     // Shelf picked: load the active result pane with the FieldExpr Where.
@@ -323,6 +335,9 @@ void ShotBrowser::attribute_changed(const utility::Uuid &attr_uuid, int role) {
     }
     if (shelf_list_) {
         shelf_list_->attribute_changed(attr_uuid, role); ///< Shelf select, upsert, or remove.
+    }
+    if (version_sort_) {
+        version_sort_->attribute_changed(attr_uuid, role); ///< Sort field or direction.
     }
     if (playlist_tree_) {
         playlist_tree_->attribute_changed(attr_uuid, role); ///< Unfold, search, or open playlist.

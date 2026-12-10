@@ -24,6 +24,7 @@ class ProjectSelector;
 class ShelfList;
 class ShotTree;
 class VersionList;
+class VersionSort;
 
 /**
  * @brief View model that owns every screen of the panel.
@@ -139,6 +140,7 @@ class ShotBrowser : public QObject {
     std::unique_ptr<AssetList> asset_list_;             ///< Asset combo and `onAssetSelected`.
     std::unique_ptr<ShelfList> shelf_list_;             ///< Named FieldExpr shelves.
     std::unique_ptr<VersionList> version_list_;         ///< Versions, cards, and the open action.
+    std::unique_ptr<VersionSort> version_sort_;         ///< Version list order.
     std::unique_ptr<PlaylistTree> playlist_tree_;       ///< Playlist tree.
     module::StringAttribute *browser_mode_ = nullptr; ///< `shot` or `asset` written by the QML.
     module::StringAttribute *result_view_attribute_ = nullptr; ///< `versions` or `playlist` written by the QML.

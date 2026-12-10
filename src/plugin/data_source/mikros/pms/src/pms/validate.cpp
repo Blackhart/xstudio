@@ -7,6 +7,7 @@
 #include "pms/validate.hpp"
 
 #include "pms/error.hpp"
+#include "pms/page.hpp"
 
 #include <algorithm>
 
@@ -463,6 +464,9 @@ void validate(const Ir &ir, const Schema &schema) {
     if (!ir.op) {
         throw Error("missing operation");
     }
+    if (ir.sort && *ir.op != Op::Find) {
+        throw Error("sort is only valid on find");
+    }
     if (*ir.op == Op::Update) {
         checkUpdate(ir, schema);
         return; ///< An update has no filter and no page.
@@ -489,11 +493,18 @@ void validate(const Ir &ir, const Schema &schema) {
         }
         return;
     }
+    if (ir.sort &&
+        (ir.entity != "version" || !isVersionSortField(ir.sort->entity, ir.sort->key))) {
+        throw Error("sort field is not allowed"); ///< Only the version-list fields order a find.
+    }
     if (ir.limit && *ir.limit == 0) {
         throw Error("limit must be greater than zero");
     }
     if (ir.cursor && !ir.limit) {
         throw Error("cursor requires a limit");
+    }
+    if (ir.cursor) {
+        pageNumber(ir.cursor); ///< Rejects a token that is not a page number.
     }
     if (ir.fields) {
         if (ir.fields->empty()) {

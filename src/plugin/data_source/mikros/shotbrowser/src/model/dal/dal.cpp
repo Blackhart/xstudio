@@ -574,6 +574,14 @@ void setActiveShelf(std::map<std::string, std::shared_ptr<const pms::ExprNode>> 
     shotbrowserContext().setActiveShelf(std::move(filters));
 }
 
+const pms::Sort &versionSort() {
+    return shotbrowserContext().versionSort();
+}
+
+void setVersionSort(pms::Sort sort) {
+    shotbrowserContext().setVersionSort(std::move(sort));
+}
+
 std::vector<FilterableField> filterableFields(const std::string &entity) {
     const pms::Schema *schema = sharedSchema();
     if (!schema) {
@@ -756,7 +764,8 @@ RowPage<poco::VersionListElement> findVersionListElements(
     std::optional<std::int64_t> assetId,
     std::optional<std::int64_t> playlistId,
     std::optional<std::string> nameOrId,
-    std::shared_ptr<const pms::ExprNode> where) {
+    std::shared_ptr<const pms::ExprNode> where,
+    pms::Sort sort) {
     using namespace pms::version;
     auto query = applyNameOrId(
         versionScopeQuery(projectId, sequenceId, shotId, assetId, playlistId),
@@ -767,6 +776,7 @@ RowPage<poco::VersionListElement> findVersionListElements(
     if (where) {
         query = query.Where(pms::FieldExpr<struct pms::Version>{where}); ///< Shelf version Where.
     }
+    query = query.OrderBy(sort.entity, sort.key, sort.descending); ///< Menu order, before the page.
     query = query.Fields(
         id,
         name,

@@ -1690,46 +1690,235 @@ void FakeBackend::maybeSleep() const {
     std::this_thread::sleep_for(std::chrono::milliseconds(delay_ms(rng)));
 }
 
+/**
+ * @brief One comparable value for a version-list sort field.
+ */
+struct SortRank {
+    bool present = false;     ///< False when the version has no such link or value.
+    bool numeric = false;     ///< True when `number` is the value.
+    std::int64_t number = 0;  ///< Integer value.
+    std::string text;         ///< Text value, including an ISO datetime.
+};
+
+/**
+ * @brief Linked entity on a public version row.
+ * @param row Public version.
+ * @return The `entity` link, or null when the row has none.
+ */
+const Link *versionEntity(const Record &row) {
+    const auto found = row.fields.find("entity");
+    if (found == row.fields.end()) {
+        return nullptr;
+    }
+    return std::get_if<Link>(&found->second);
+}
+
+/**
+ * @brief Sequence id stored on the private version row.
+ * @param versions Private version catalog.
+ * @param versionId Version id.
+ * @return The sequence id, or empty when this version is not in a sequence.
+ */
+std::optional<std::int64_t> versionSequenceId(const Records &versions, std::int64_t versionId) {
+    const Record *version = parentById(versions, versionId);
+    if (!version) {
+        return std::nullopt;
+    }
+    const auto found = version->fields.find("sequence");
+    if (found == version->fields.end() || !std::holds_alternative<std::int64_t>(found->second)) {
+        return std::nullopt; ///< Asset versions have no sequence.
+    }
+    return std::get<std::int64_t>(found->second);
+}
+
+/**
+ * @brief Reads the sort value of one public version.
+ * @param row Public version.
+ * @param sort Version-list order.
+ * @param versions Private version catalog, for the sequence link.
+ * @param shots Private shot catalog, for `cut_order`.
+ * @param sequences Private sequence catalog, for `sequence_order` and the name.
+ * @return The rank. `present` is false when the link does not apply.
+ */
+SortRank versionSortRank(
+    const Record &row,
+    const Sort &sort,
+    const Records &versions,
+    const Records &shots,
+    const Records &sequences) {
+    const std::int64_t versionId = std::get<std::int64_t>(row.fields.at("id"));
+    const Link *entity = versionEntity(row);
+    SortRank rank;
+    const auto textOf = [&rank](const std::string &text) {
+        rank.present = true;
+        rank.text = text;
+    };
+    const auto numberOf = [&rank](std::int64_t number) {
+        rank.present = true;
+        rank.numeric = true;
+        rank.number = number;
+    };
+    if (sort.entity == "version" && sort.key == "id") {
+        numberOf(versionId);
+        return rank;
+    }
+    if (sort.entity == "version" && sort.key == "name") {
+        textOf(std::get<std::string>(row.fields.at("name")));
+        return rank;
+    }
+    if (sort.entity == "version" && sort.key == "created_at") {
+        const auto found = row.fields.find("created_at");
+        if (found != row.fields.end() && std::holds_alternative<std::string>(found->second)) {
+            textOf(std::get<std::string>(found->second));
+        }
+        return rank;
+    }
+    if (sort.entity == "shot") {
+        if (!entity || entity->type != "Shot") {
+            return rank; ///< An asset or sequence version has no shot field.
+        }
+        if (sort.key == "id") {
+            numberOf(entity->id);
+        } else if (sort.key == "name") {
+            textOf(entity->name);
+        } else if (sort.key == "cut_order") {
+            if (const Record *shot = parentById(shots, entity->id)) {
+                const auto found = shot->fields.find("cut_order");
+                if (found != shot->fields.end() &&
+                    std::holds_alternative<std::int64_t>(found->second)) {
+                    numberOf(std::get<std::int64_t>(found->second));
+                }
+            }
+        }
+        return rank;
+    }
+    if (sort.entity == "asset") {
+        if (!entity || entity->type != "Asset") {
+            return rank; ///< A shot or sequence version has no asset field.
+        }
+        if (sort.key == "id") {
+            numberOf(entity->id);
+        } else if (sort.key == "name") {
+            textOf(entity->name);
+        }
+        return rank;
+    }
+    if (sort.entity == "sequence") {
+        const std::optional<std::int64_t> sequenceId = versionSequenceId(versions, versionId);
+        if (!sequenceId) {
+            return rank;
+        }
+        const Record *sequence = parentById(sequences, *sequenceId);
+        if (!sequence) {
+            return rank;
+        }
+        if (sort.key == "id") {
+            numberOf(*sequenceId);
+        } else if (sort.key == "name") {
+            textOf(std::get<std::string>(sequence->fields.at("name")));
+        } else if (sort.key == "sequence_order") {
+            const auto found = sequence->fields.find("sequence_order");
+            if (found != sequence->fields.end() &&
+                std::holds_alternative<std::int64_t>(found->second)) {
+                numberOf(std::get<std::int64_t>(found->second));
+            }
+        }
+    }
+    return rank;
+}
+
+/**
+ * @brief True when `left` should appear before `right` for this sort.
+ * @param left Public version.
+ * @param right Public version.
+ * @param sort Version-list order.
+ * @param versions Private version catalog.
+ * @param shots Private shot catalog.
+ * @param sequences Private sequence catalog.
+ * @return True when `left` comes first. Missing values lead when ascending.
+ */
+bool versionBefore(
+    const Record &left,
+    const Record &right,
+    const Sort &sort,
+    const Records &versions,
+    const Records &shots,
+    const Records &sequences) {
+    const SortRank leftRank = versionSortRank(left, sort, versions, shots, sequences);
+    const SortRank rightRank = versionSortRank(right, sort, versions, shots, sequences);
+    if (leftRank.present != rightRank.present) {
+        return sort.descending ? leftRank.present : rightRank.present; ///< Empty values lead ascending.
+    }
+    if (leftRank.present) {
+        int compared = 0;
+        if (leftRank.numeric) {
+            if (leftRank.number < rightRank.number) {
+                compared = -1;
+            } else if (leftRank.number > rightRank.number) {
+                compared = 1;
+            }
+        } else if (leftRank.text < rightRank.text) {
+            compared = -1;
+        } else if (leftRank.text > rightRank.text) {
+            compared = 1;
+        }
+        if (sort.descending) {
+            compared = -compared;
+        }
+        if (compared != 0) {
+            return compared < 0;
+        }
+    }
+    const auto leftId = std::get<std::int64_t>(left.fields.at("id"));
+    const auto rightId = std::get<std::int64_t>(right.fields.at("id"));
+    return sort.descending ? leftId > rightId : leftId < rightId; ///< Equal values keep id order.
+}
+
+/**
+ * @brief Reorders version rows when the find carries a sort.
+ * @param rows Public version matches.
+ * @param sort Version-list order.
+ * @param versions Private version catalog.
+ * @param shots Private shot catalog.
+ * @param sequences Private sequence catalog.
+ */
+void orderVersionRows(
+    Records &rows,
+    const Sort &sort,
+    const Records &versions,
+    const Records &shots,
+    const Records &sequences) {
+    std::sort(rows.begin(), rows.end(), [&](const Record &left, const Record &right) {
+        return versionBefore(left, right, sort, versions, shots, sequences);
+    });
+}
+
 Page FakeBackend::find(const Ir &ir) {
     if (!ir.op || *ir.op != Op::Find) {
         throw Error("fake backend: missing operation");
     }
     Records matched = matchAll(ir);
+    if (ir.sort) {
+        if (ir.entity != "version") {
+            throw Error("fake backend: sort is only valid on version");
+        }
+        orderVersionRows(matched, *ir.sort, versions_, shots_, sequences_); ///< Same fields as ShotGrid.
+    }
     Page page;
     if (!ir.limit) {
         page.rows = std::move(matched);
         maybeSleep();
         return page;
     }
-    std::int64_t afterId = 0;
-    if (ir.cursor) {
-        try {
-            afterId = std::stoll(*ir.cursor);
-        } catch (const std::exception &) {
-            throw Error("fake backend: cursor must be an integer id");
-        }
+    const std::size_t number = pageNumber(ir.cursor); ///< Empty cursor is page 1.
+    const std::size_t offset = (number - 1) * *ir.limit;
+    if (offset < matched.size()) {
+        const std::size_t end = std::min(offset + *ir.limit, matched.size());
+        page.rows.assign(matched.begin() + static_cast<std::ptrdiff_t>(offset),
+                         matched.begin() + static_cast<std::ptrdiff_t>(end));
     }
-    for (const Record &row : matched) {
-        const auto id = std::get<std::int64_t>(row.at("id"));
-        if (id <= afterId) {
-            continue;
-        }
-        page.rows.push_back(row);
-        if (page.rows.size() == *ir.limit) {
-            break;
-        }
-    }
-    if (!page.rows.empty()) {
-        const auto lastId = std::get<std::int64_t>(page.rows.back().at("id"));
-        const bool more = std::any_of(
-            matched.begin(),
-            matched.end(),
-            [lastId](const Record &row) {
-                return std::get<std::int64_t>(row.at("id")) > lastId;
-            });
-        if (more) {
-            page.next_cursor = std::to_string(lastId);
-        }
+    if (page.rows.size() == *ir.limit) {
+        page.next_cursor = std::to_string(number + 1); ///< Full page: ask for the next number.
     }
     maybeSleep();
     return page;

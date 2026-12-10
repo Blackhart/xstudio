@@ -348,7 +348,7 @@ TEST_CASE("the fake backend lists all versions in a project with one find") {
     CHECK(std::get<std::string>(rows.back().at("name")) == "paw20_ast02_v002");
 }
 
-TEST_CASE("the fake backend pages projects by id") {
+TEST_CASE("the fake backend pages projects by number") {
     FakeBackend backend;
     Session session(mappedSchema(), backend);
 
@@ -357,18 +357,51 @@ TEST_CASE("the fake backend pages projects by id") {
     REQUIRE(first.next_cursor.has_value());
     CHECK(std::get<std::int64_t>(first.rows[0].at("id")) == 1);
     CHECK(std::get<std::int64_t>(first.rows[4].at("id")) == 5);
-    CHECK(*first.next_cursor == "5");
+    CHECK(*first.next_cursor == "2");
 
     const Page second = Project().Limit(5).After(*first.next_cursor).find(session);
     REQUIRE(second.rows.size() == 5);
     CHECK(std::get<std::int64_t>(second.rows[0].at("id")) == 6);
     REQUIRE(second.next_cursor.has_value());
-    CHECK(*second.next_cursor == "10");
+    CHECK(*second.next_cursor == "3");
 
-    const Page last = Project().Limit(10).After("15").find(session);
+    const Page last = Project().Limit(5).After("4").find(session);
     REQUIRE(last.rows.size() == 5);
     CHECK(std::get<std::int64_t>(last.rows.back().at("id")) == 20);
-    CHECK_FALSE(last.next_cursor.has_value());
+    REQUIRE(last.next_cursor.has_value());
+    CHECK(*last.next_cursor == "5"); ///< A full page still names the next number.
+
+    const Page empty = Project().Limit(5).After(*last.next_cursor).find(session);
+    CHECK(empty.rows.empty());
+    CHECK_FALSE(empty.next_cursor.has_value());
+}
+
+TEST_CASE("the fake backend pages a name sort without repeating page 1") {
+    FakeBackend backend;
+    Session session(mappedSchema(), backend);
+
+    const Page first = Version()
+                           .In(project::id == std::int64_t{1})
+                           .OrderBy("version", "name", false)
+                           .Limit(2)
+                           .find(session);
+    REQUIRE(first.rows.size() == 2);
+    REQUIRE(first.next_cursor.has_value());
+    const std::string firstName = std::get<std::string>(first.rows[0].at("name"));
+    const std::string secondName = std::get<std::string>(first.rows[1].at("name"));
+    CHECK(firstName <= secondName);
+
+    const Page next = Version()
+                          .In(project::id == std::int64_t{1})
+                          .OrderBy("version", "name", false)
+                          .Limit(2)
+                          .After(*first.next_cursor)
+                          .find(session);
+    REQUIRE(next.rows.size() == 2);
+    const std::string thirdName = std::get<std::string>(next.rows[0].at("name"));
+    CHECK(thirdName >= secondName);
+    CHECK(thirdName != firstName);
+    CHECK(std::get<std::string>(next.rows[1].at("name")) != secondName);
 }
 
 TEST_CASE("the fake backend pages versions with a playlist filter") {

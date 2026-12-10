@@ -41,7 +41,7 @@ struct ShotGridSite {
  * query parameters. The body always contains `filters`: an empty array when the
  * find has no criterion, otherwise a hash filter. Returned attributes are mapped
  * back to domain fields.
- * Keyset pagination uses `greater_than` on id with page number 1. A debug
+ * Pagination uses `page[number]`. The cursor is that number. A debug
  * sink logs the JSON body. A notice sink reports a successful token fetch.
  * Network work is synchronous; call from a worker.
  *
@@ -285,15 +285,23 @@ class ShotGridBackend : public Backend {
         std::string url, const ShotGridSchema &schema, const Ir &ir) const;
 
     /**
-     * @brief Appends the `sort` query parameter. Sort is the mapped id field.
+     * @brief Appends the `sort` query parameter.
+     *
+     * Without `ir.sort`, sort is the mapped id field. With a version sort, the
+     * parameter is the ShotGrid path from `shotgridSortParameter`.
+     *
      * @param url Path so far.
      * @param schema ShotGrid schema for the queried entity.
+     * @param ir Incoming query.
      * @return URL including `&sort=`.
      */
-    std::string appendSort(std::string url, const ShotGridSchema &schema) const;
+    std::string appendSort(std::string url, const ShotGridSchema &schema, const Ir &ir) const;
 
     /**
-     * @brief Appends `page[size]` and `page[number]`. Size is the limit, capped at 500. Number is 1.
+     * @brief Appends `page[size]` and `page[number]`. Size is the limit, capped at 500.
+     *
+     * Number is 1 when the cursor is empty, otherwise the cursor's page number.
+     *
      * @param url Path so far.
      * @param ir Incoming query.
      * @return URL including the page parameters.
@@ -355,7 +363,7 @@ class ShotGridBackend : public Backend {
      * @brief Turns a search response into a domain page.
      * @param response HTTP result from `postSearch`.
      * @param schema ShotGrid schema used to read each row.
-     * @param ir Incoming query. A full page sets `next_cursor` to the last id.
+     * @param ir Incoming query. A full page sets `next_cursor` to the next page number.
      * @return Domain rows and an optional cursor.
      * @throw Error When the status is not 2xx or `data` is missing.
      */

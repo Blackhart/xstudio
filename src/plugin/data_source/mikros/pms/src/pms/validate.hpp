@@ -16,8 +16,10 @@ namespace pms {
  * The entity must exist. Each where-leaf must name a filterable field, use an
  * allowed operator, and carry a value that operator accepts. `and` and `or` need
  * two children, `not` needs one. A null where-tree is legal and lists every row.
- * For Find, when `limit` is set it must be greater than zero, and a cursor
- * without a limit is rejected. For Count, `limit` and `cursor` are rejected.
+ * For Find, when `limit` is set it must be greater than zero, a cursor
+ * without a limit is rejected, and a cursor must be a page number. Sort is
+ * accepted only on a version find, and only for a version-list field. For
+ * Count, `limit`, `cursor`, and sort are rejected.
  * Query::ir() does not call this.
  *
  * @param ir Query to check. `op` must be Find, Count, or Update.

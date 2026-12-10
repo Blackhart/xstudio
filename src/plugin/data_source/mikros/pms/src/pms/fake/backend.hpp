@@ -23,7 +23,8 @@ namespace pms {
  * pages at the default page size. Returned sequence, shot,
  * asset records expose `id` and `name`; playlists and versions also expose
  * their card fields. When
- * `ir.limit` is set, find() keysets on `id`. count() uses the same filters and
+ * `ir.limit` is set, find() returns that page number. A version sort reorders
+ * the matches before the slice. count() uses the same filters and
  * returns the match total. When `simulate_latency` is true, find() and count()
  * sleep 1.5–2.5 s before returning (long enough to see Loading… in the UI).
  */
@@ -58,7 +59,7 @@ class FakeBackend : public Backend {
     void setSimulateLatency(bool simulate_latency) { simulate_latency_ = simulate_latency; }
 
     /**
-     * @brief Returns matching rows, optionally one keyset page.
+     * @brief Returns matching rows, optionally one numbered page.
      * @param ir Find query. Pagination uses `limit` / `cursor` when set.
      * @return Page of rows. `next_cursor` is set only when a limit leaves more.
      * @throw Error When the verb is not find, the entity is unknown, or a tree

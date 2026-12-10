@@ -25,8 +25,9 @@ namespace pms {
  * Start from the generated function, for example Version(). In() and Where()
  * may be repeated; each extra clause is combined with the previous one by
  * `and`. Calling find() with neither clause lists every row. Limit() and
- * After() turn the same find() into a keyset page. count() uses the same
- * filters and rejects Limit() and After().
+ * After() turn the same find() into a numbered page. OrderBy() sets the
+ * version-list order. count() uses the same filters and rejects Limit(),
+ * After(), and OrderBy().
  *
  * The generated function hides the entity struct in ordinary lookup. Name the
  * query type with `decltype(Project())` rather than `Query<Project>`.
@@ -119,6 +120,23 @@ template <typename Entity> class Query {
     }
 
     /**
+     * @brief Orders a version find by one allowed field.
+     *
+     * The field must be one of the version-list sort fields. Validation rejects
+     * any other pair, and rejects OrderBy() on count().
+     *
+     * @param entity Domain owner of the field (`version`, `shot`, `asset`, or `sequence`).
+     * @param key Domain field name.
+     * @param descending True for descending order.
+     * @return A new query. This query is unchanged.
+     */
+    Query OrderBy(std::string entity, std::string key, bool descending) const {
+        Query copy = *this;
+        copy.sort_ = Sort{std::move(entity), std::move(key), descending}; ///< The page uses this order.
+        return copy;
+    }
+
+    /**
      * @brief Restricts which domain fields find() loads.
      *
      * Without this call, every mapped field is requested. `id` and `name` are
@@ -179,6 +197,7 @@ template <typename Entity> class Query {
         out.limit = limit_;
         out.cursor = cursor_;
         out.fields = fields_;
+        out.sort = sort_;
         return out;
     }
 
@@ -186,7 +205,7 @@ template <typename Entity> class Query {
      * @brief Validates the query and asks the session backend for matching rows.
      *
      * Without Limit(), returns every match and leaves next_cursor empty. With
-     * Limit(), returns one page; pass After(next_cursor) to continue.
+     * Limit(), returns one numbered page; pass After(next_cursor) to continue.
      * CachingBackend caches limited finds and every count.
      *
      * @param session Schema and backend. The backend is not owned.
@@ -226,8 +245,9 @@ template <typename Entity> class Query {
     std::shared_ptr<const ExprNode> in_;    ///< Parent field tree, null until In().
     std::shared_ptr<const ExprNode> where_; ///< Filter tree, null until Where().
     std::optional<std::size_t> limit_;      ///< Page size when set.
-    std::optional<std::string> cursor_;     ///< Continuation cursor when set.
+    std::optional<std::string> cursor_;     ///< Next page number when set.
     std::optional<std::vector<std::string>> fields_; ///< Find projection. Empty means all fields.
+    std::optional<Sort> sort_; ///< Version order. Empty until OrderBy().
 };
 
 } // namespace pms
