@@ -17,8 +17,8 @@ namespace pms {
  * @brief Validates one assignment and asks the backend to store it.
  *
  * The field must be `editable` in the schema. When the field has labels, the
- * string value must be one of those codes. The cache in front of ShotGrid
- * drops its entries after a successful write.
+ * string value must be one of those codes. The request cache drops its entries
+ * after a successful write.
  *
  * @param session Schema and backend. The backend is not owned.
  * @param entity Domain entity name, such as `"shot"`.

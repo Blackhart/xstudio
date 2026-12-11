@@ -6,7 +6,7 @@
 
 #include "pms/shared_session.hpp"
 
-#include "pms/caching_backend.hpp"
+#include "pms/request_cache.hpp"
 #include "pms/env.hpp"
 #include "pms/error.hpp"
 #include "pms/ir.hpp"
@@ -288,7 +288,7 @@ ShotGridEnv readShotGridEnv() {
 /**
  * @brief Cache trace hooks, lifetime, and byte budget.
  * @param backendName `shotgrid` or `fake`.
- * @return Options passed to `CachingBackend`.
+ * @return Options passed to `RequestCache`.
  */
 CacheOptions buildCacheOptions(const std::string &backendName) {
     CacheOptions options;
@@ -350,7 +350,7 @@ Schema loadMappedSchema() {
 }
 
 /**
- * @brief Shared backend + CachingBackend + Session for the process.
+ * @brief Shared backend + RequestCache + Session for the process.
  *
  * Owns the concrete backend through `unique_ptr` so construction order stays
  * simple with or without FakeBackend.
@@ -390,13 +390,13 @@ class SharedPms {
     ShotGridBackend *shotGrid() { return dynamic_cast<ShotGridBackend *>(backend_.get()); }
 
     /** @brief Drops cached pages so the next find uses the new identity. */
-    void clearCache() { cache_.clear(); }
+    void clearCache() { request_cache_.clear(); }
 
   private:
     SharedPms()
         : backend_(buildBackend()),
-          cache_(*backend_, buildCacheOptions(usesShotGrid() ? kBackendShotGrid : kBackendDefault)),
-          session_(loadMappedSchema(), cache_) {
+          request_cache_(buildCacheOptions(usesShotGrid() ? kBackendShotGrid : kBackendDefault)),
+          session_(loadMappedSchema(), *backend_, request_cache_) {
         liveShared() = this; ///< Later sink updates reach this backend.
     }
 
@@ -427,8 +427,8 @@ class SharedPms {
     }
 
     std::unique_ptr<Backend> backend_; ///< Fake or ShotGrid, selected at launch.
-    CachingBackend cache_;             ///< Serializes finds and traces them.
-    Session session_;                  ///< Schema plus the cache.
+    RequestCache request_cache_;       ///< Pages and totals. Does not call ShotGrid.
+    Session session_;                  ///< Schema, backend, and the request cache.
 };
 
 /**

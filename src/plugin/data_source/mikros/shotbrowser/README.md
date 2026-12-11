@@ -8,7 +8,7 @@ Mikros Shot Browser panel for xSTUDIO. The query core covers `project`,
 ```text
 mikros/
   pms/                 shared lib (libpms.so): query, schema, backends,
-                       process-wide Session + CachingBackend
+                       process-wide Session + RequestCache
   shotgrid/            ShotGrid → Connexion menu. User session is the only auth.
   shotbrowser/
     src/
@@ -48,8 +48,9 @@ byte budget evicts the least recently used page. Other Mikros plugins that link
 A catalog page holds 50 rows. Override it with `MIKROS_PMS_PAGE_SIZE`. ShotGrid
 accepts at most 500 rows in one page, and a larger value is rejected.
 
-`pms` backends: `FakeBackend` (local), `ShotGridBackend` (synchronous REST), always
-behind `CachingBackend`.
+`pms` backends: `FakeBackend` (local), `ShotGridBackend` (synchronous REST).
+`RequestCache` stores limited finds and every count; the query operators read
+it before calling a backend.
 
 ## Fake backend (default)
 

@@ -318,12 +318,28 @@ class ShotGridBackend : public Backend {
     httplib::Result postSearch(const std::string &url, const nlohmann::json &body);
 
     /**
+     * @brief Copies a usable bearer token.
+     * @return The access token. The caller sends it without holding `mutex_`.
+     * @throw Error When sign-in fails.
+     */
+    std::string copyAccessToken();
+
+    /**
+     * @brief Drops the rejected token and copies the replacement.
+     * @return The access token issued after the refresh.
+     * @throw Error When sign-in fails.
+     */
+    std::string refreshAccessToken();
+
+    /**
      * @brief Posts one search. Does not retry.
      * @param url Full path and query.
      * @param body Request body.
+     * @param accessToken Bearer token copied under `mutex_`.
      * @return HTTP result, which may have no status.
      */
-    httplib::Result sendSearch(const std::string &url, const nlohmann::json &body);
+    httplib::Result sendSearch(
+        const std::string &url, const nlohmann::json &body, const std::string &accessToken);
 
     /**
      * @brief Builds `/api/v1.1/entity/{collection}/{id}`.
@@ -337,9 +353,11 @@ class ShotGridBackend : public Backend {
      * @brief Puts one update. Does not retry.
      * @param url Full path.
      * @param body JSON object from `shotgridUpdateBody`.
+     * @param accessToken Bearer token copied under `mutex_`.
      * @return HTTP result, which may have no status.
      */
-    httplib::Result sendUpdate(const std::string &url, const nlohmann::json &body);
+    httplib::Result sendUpdate(
+        const std::string &url, const nlohmann::json &body, const std::string &accessToken);
 
     /**
      * @brief Puts the update. On 401, connects again and puts once more.
@@ -393,7 +411,7 @@ class ShotGridBackend : public Backend {
     std::function<void(const std::string &)> searchLog_;     ///< Search path and body. Empty when off.
     std::function<void(const std::string &)> authLog_;       ///< Auth result line. Empty when off.
     std::function<void(const std::string &)> credentialSink_; ///< New user refresh token. Empty when off.
-    mutable std::mutex mutex_; ///< Token fields. find and sign-in take it for the whole call.
+    mutable std::mutex mutex_; ///< Token fields and the field-schema map. Search HTTP does not take it.
     bool user_mode_ = false;   ///< True while a human session is active.
     std::string session_id_;   ///< Browser `_session_id` while `user_mode_` is true.
     std::string label_;        ///< HumanUser login or name. Empty when nobody is signed in.

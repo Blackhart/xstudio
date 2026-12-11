@@ -9,7 +9,7 @@
 #pragma once
 
 #include "pms/backend.hpp"
-#include "pms/caching_backend.hpp"
+#include "pms/request_cache.hpp"
 #include "pms/env.hpp"
 #include "pms/error.hpp"
 #include "pms/expr_json.hpp"
@@ -28,6 +28,6 @@
  * A query is built from a generated function such as Project(), then executed
  * with find(). Limit() and After() on the same query select a numbered page.
  * Callers may
- * use a local Session or the process-wide `sharedSession()` (schema + cache)
+ * use a local Session or the process-wide `sharedSession()` (schema + RequestCache)
  * that Mikros plugins share. It is not a user login.
  */

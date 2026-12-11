@@ -2,7 +2,7 @@
 
 Shared C++17 library for Mikros production-tracking queries. No Qt, no CAF.
 Mikros plugins (`shotbrowser`, later `versionDetails`, …) link the same
-`libpms.so` and share one process-wide `Session` / `CachingBackend`.
+`libpms.so` and share one process-wide `Session` / `RequestCache`.
 
 ## Layout
 

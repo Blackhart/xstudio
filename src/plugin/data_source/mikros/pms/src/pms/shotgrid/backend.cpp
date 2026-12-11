@@ -211,6 +211,19 @@ void ShotGridBackend::connectIfNeeded() {
     storeAccessToken(response);
 }
 
+std::string ShotGridBackend::copyAccessToken() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    connectIfNeeded(); ///< The copy is taken only after a usable token is stored.
+    return *access_token_;
+}
+
+std::string ShotGridBackend::refreshAccessToken() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    forgetTokens(); ///< A 401 does not reuse the token that was refused.
+    connectIfNeeded();
+    return *access_token_;
+}
+
 httplib::Params ShotGridBackend::buildAuthParams() const {
     if (refresh_token_) {
         httplib::Params params;
@@ -388,11 +401,10 @@ nlohmann::json ShotGridBackend::fetchFieldSchema(
     const std::string &ownerType, const std::string &field) {
     const std::string url = std::string(kApiRoot) + "/schema/" + shotGridSchemaEntityName(ownerType) +
                             "/fields/" + field;
-    auto send = [this, &url]() {
-        connectIfNeeded(); ///< The schema read uses the same bearer token as search.
+    auto send = [this, &url](const std::string &token) {
         auto client = openHttpClient(site_.base_url);
         const httplib::Headers headers = {
-            {"Authorization", "Bearer " + *access_token_},
+            {"Authorization", "Bearer " + token},
             {"Accept", kAcceptJson},
         };
         if (searchLog_) {
@@ -400,13 +412,14 @@ nlohmann::json ShotGridBackend::fetchFieldSchema(
         }
         return client->Get(url, headers);
     };
-    httplib::Result response = send();
+    std::string token = copyAccessToken(); ///< The GET runs without `mutex_`.
+    httplib::Result response = send(token);
     if (!response) {
         throwIfNoHttpResponse("schema request failed", response);
     }
     if (response->status == 401) {
-        forgetTokens(); ///< A stale token is not reused for the retry.
-        response = send();
+        token = refreshAccessToken();
+        response = send(token);
         if (!response) {
             throwIfNoHttpResponse("schema request failed after re-auth", response);
         }
@@ -419,10 +432,19 @@ nlohmann::json ShotGridBackend::fetchFieldSchema(
 }
 
 ShotGridFieldInfo ShotGridBackend::fieldSchema(const std::string &ownerType, const std::string &field) {
-    return cachedFieldInfo(
-        fieldSchemas_, ownerType, field, [this](const std::string &owner, const std::string &name) {
-            return fetchFieldSchema(owner, name);
-        });
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (const ShotGridFieldInfo *cached = fieldSchemas_.find(ownerType, field)) {
+            return *cached; ///< Copy before a later insert can rehash the map.
+        }
+    }
+    const nlohmann::json body = fetchFieldSchema(ownerType, field); ///< GET, copied token, without this lock.
+    ShotGridFieldInfo info = shotGridFieldInfoFromJson(body);
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        fieldSchemas_.store(ownerType, field, info);
+    }
+    return info;
 }
 
 nlohmann::json ShotGridBackend::buildRequestBody(const Ir &ir) {
@@ -516,12 +538,13 @@ void ShotGridBackend::logSearch(const std::string &url, const nlohmann::json &bo
     }
 }
 
-httplib::Result ShotGridBackend::sendSearch(const std::string &url, const nlohmann::json &body) {
+httplib::Result ShotGridBackend::sendSearch(
+    const std::string &url, const nlohmann::json &body, const std::string &accessToken) {
     const bool hashFilter = body.at("filters").is_object();
     const char *contentType = hashFilter ? kContentTypeHash : kContentTypeArray;
     auto client = openHttpClient(site_.base_url);
     const httplib::Headers headers = {
-        {"Authorization", "Bearer " + *access_token_},
+        {"Authorization", "Bearer " + accessToken},
         {"Accept", kAcceptJson},
     };
     return client->Post(url.c_str(), headers, body.dump(), contentType);
@@ -531,16 +554,16 @@ httplib::Result ShotGridBackend::postSearch(const std::string &url, const nlohma
     // logSearch(url, body);
     const FindTrace *trace = findTrace(); ///< Set only around a version-list find or count.
     const ShotGridTiming timing(trace, std::chrono::steady_clock::now());
-    httplib::Result response = sendSearch(url, body);
+    std::string token = copyAccessToken(); ///< The Post runs without `mutex_`.
+    httplib::Result response = sendSearch(url, body, token);
     if (!response) {
         throwIfNoHttpResponse("search request failed", response);
     }
     if (response->status != 401) {
         return response;
     }
-    forgetTokens();
-    connectIfNeeded();
-    response = sendSearch(url, body);
+    token = refreshAccessToken();
+    response = sendSearch(url, body, token);
     if (!response) {
         throwIfNoHttpResponse("search request failed after re-auth", response);
     }
@@ -577,9 +600,7 @@ Page ShotGridBackend::buildPage(
 }
 
 Page ShotGridBackend::find(const Ir &ir) {
-    std::lock_guard<std::mutex> lock(mutex_);
     const ShotGridSchema &schema = extractSchemaFromIR(ir);
-    connectIfNeeded();
     std::string url = buildEntityUrl(schema);
     url = appendFields(url, schema, ir);
     url = appendSort(url, schema, ir);
@@ -596,10 +617,10 @@ std::string ShotGridBackend::buildUpdateUrl(
 }
 
 httplib::Result ShotGridBackend::sendUpdate(
-    const std::string &url, const nlohmann::json &body) {
+    const std::string &url, const nlohmann::json &body, const std::string &accessToken) {
     auto client = openHttpClient(site_.base_url);
     const httplib::Headers headers = {
-        {"Authorization", "Bearer " + *access_token_},
+        {"Authorization", "Bearer " + accessToken},
         {"Accept", kAcceptJson},
     };
     return client->Put(url.c_str(), headers, body.dump(), kContentTypeJson);
@@ -608,16 +629,16 @@ httplib::Result ShotGridBackend::sendUpdate(
 httplib::Result ShotGridBackend::putUpdate(
     const std::string &url, const nlohmann::json &body) {
     // logSearch(url, body); ///< Same sink as search: path and body, no token.
-    httplib::Result response = sendUpdate(url, body);
+    std::string token = copyAccessToken(); ///< The Put runs without `mutex_`.
+    httplib::Result response = sendUpdate(url, body, token);
     if (!response) {
         throwIfNoHttpResponse("update request failed", response);
     }
     if (response->status != 401) {
         return response;
     }
-    forgetTokens(); ///< A stale token is not reused for the retry.
-    connectIfNeeded();
-    response = sendUpdate(url, body);
+    token = refreshAccessToken();
+    response = sendUpdate(url, body, token);
     if (!response) {
         throwIfNoHttpResponse("update request failed after re-auth", response);
     }
@@ -632,9 +653,7 @@ void ShotGridBackend::throwIfUpdateFailed(const httplib::Result &response) const
 }
 
 void ShotGridBackend::update(const Ir &ir) {
-    std::lock_guard<std::mutex> lock(mutex_);
     const ShotGridSchema &schema = extractSchemaFromIR(ir);
-    connectIfNeeded();
     const std::string url = buildUpdateUrl(schema, ir.id);
     const nlohmann::json body = shotgridUpdateBody(ir, mapping_);
     const httplib::Result response = putUpdate(url, body);
@@ -642,9 +661,7 @@ void ShotGridBackend::update(const Ir &ir) {
 }
 
 std::size_t ShotGridBackend::count(const Ir &ir) {
-    std::lock_guard<std::mutex> lock(mutex_);
     const ShotGridSchema &schema = extractSchemaFromIR(ir);
-    connectIfNeeded();
     const std::string url = buildSummarizeUrl(schema);
     const nlohmann::json body = buildSummarizeBody(ir);
     const httplib::Result response = postSearch(url, body);

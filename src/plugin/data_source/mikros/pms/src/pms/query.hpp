@@ -7,6 +7,7 @@
 
 #include "pms/backend.hpp"
 #include "pms/gen/entities.hpp"
+#include "pms/request_cache.hpp"
 #include "pms/session.hpp"
 #include "pms/validate.hpp"
 
@@ -202,45 +203,78 @@ template <typename Entity> class Query {
     }
 
     /**
-     * @brief Validates the query and asks the session backend for matching rows.
+     * @brief Validates the query, reads the request cache, else asks the backend.
      *
-     * Without Limit(), returns every match and leaves next_cursor empty. With
-     * Limit(), returns one numbered page; pass After(next_cursor) to continue.
-     * CachingBackend caches limited finds and every count.
+     * Without Limit(), returns every match and leaves next_cursor empty. That
+     * find is not stored. With Limit(), returns one numbered page; pass
+     * After(next_cursor) to continue. A limited find is stored after the backend
+     * returns it.
      *
-     * @param session Schema and backend. The backend is not owned.
+     * @param session Schema, backend, and optional request cache. None are owned.
      * @return Page of rows and an optional next cursor.
      * @throw Error When validation fails or a row has no usable identity.
      */
     Page find(Session &session) const {
-        Ir out = ir();
+        Ir out = ir(); ///< The query the caller built.
         out.op = Op::Find;
-        validate(out, session.schema());
-        Page page = session.backend().find(out);
+        validate(out, session.schema()); ///< Reject a limit of zero before any lookup.
+        if (out.limit) {
+            if (RequestCache *requestCache = session.requestCache()) {
+                if (std::optional<Page> cached = requestCache->find(out)) {
+                    return checked(*cached); ///< The stored page was checked before it was stored.
+                }
+            }
+        }
+        Page page = session.backend().find(out); ///< ShotGrid or Fake, outside the table lock.
+        page = checked(page);
+        if (out.limit) {
+            if (RequestCache *requestCache = session.requestCache()) {
+                requestCache->store(out, page); ///< The next same query reads this page.
+            }
+        }
+        return page;
+    }
+
+    /**
+     * @brief Validates the query, reads the request cache, else asks the backend.
+     *
+     * Uses the same In() and Where() trees as find(). Limit() and After() are
+     * rejected by validation. A count is always stored.
+     *
+     * @param session Schema, backend, and optional request cache. None are owned.
+     * @return Match count.
+     * @throw Error When validation fails or the backend rejects the query.
+     */
+    std::size_t count(Session &session) const {
+        Ir out = ir(); ///< The filters the caller built.
+        out.op = Op::Count;
+        validate(out, session.schema()); ///< Reject a limit on a count before any lookup.
+        if (RequestCache *requestCache = session.requestCache()) {
+            if (std::optional<std::size_t> total = requestCache->count(out)) {
+                return *total;
+            }
+        }
+        const std::size_t total = session.backend().count(out); ///< ShotGrid or Fake, outside the table lock.
+        if (RequestCache *requestCache = session.requestCache()) {
+            requestCache->store(out, total); ///< The next same count reads this total.
+        }
+        return total;
+    }
+
+  private:
+    /**
+     * @brief Rejects a page whose rows have no usable identity.
+     * @param page Page from the cache or the backend.
+     * @return The same page after every row has been checked.
+     * @throw Error When a row has no usable identity.
+     */
+    Page checked(Page page) const {
         for (const Record &row : page.rows) {
             checkRecord(row);
         }
         return page;
     }
 
-    /**
-     * @brief Validates the query and asks how many rows match.
-     *
-     * Uses the same In() and Where() trees as find(). Limit() and After() are
-     * rejected by validation.
-     *
-     * @param session Schema and backend. The backend is not owned.
-     * @return Match count.
-     * @throw Error When validation fails or the backend rejects the query.
-     */
-    std::size_t count(Session &session) const {
-        Ir out = ir();
-        out.op = Op::Count;
-        validate(out, session.schema());
-        return session.backend().count(out);
-    }
-
-  private:
     std::string entity_; ///< YAML entity name copied from the tag.
     std::shared_ptr<const ExprNode> in_;    ///< Parent field tree, null until In().
     std::shared_ptr<const ExprNode> where_; ///< Filter tree, null until Where().
