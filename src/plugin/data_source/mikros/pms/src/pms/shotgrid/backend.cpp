@@ -7,8 +7,11 @@
 #include "pms/shotgrid/backend.hpp"
 
 #include "pms/error.hpp"
+#include "pms/find_trace.hpp"
 #include "pms/shotgrid/field_schema.hpp"
 #include "pms/shotgrid/translate.hpp"
+
+#include <chrono>
 
 #include <cpp-httplib/httplib.h>
 #include <nlohmann/json.hpp>
@@ -18,6 +21,41 @@
 #include <vector>
 
 namespace {
+
+/**
+ * @brief Logs ShotGrid enter and exit for a version-list find.
+ *
+ * Exit still runs when `postSearch` throws.
+ */
+struct ShotGridTiming {
+    const pms::FindTrace *trace = nullptr; ///< Null skips both lines.
+    std::chrono::steady_clock::time_point started{};
+    bool open = false; ///< True after the enter line.
+
+    /**
+     * @brief Logs enter when a version-list trace is active.
+     * @param active Trace for this thread, or null.
+     * @param start Clock reading taken before the HTTP call.
+     */
+    ShotGridTiming(const pms::FindTrace *active, std::chrono::steady_clock::time_point start)
+        : trace(active), started(start) {
+        if (!trace) {
+            return;
+        }
+        pms::logFindTrace("enter", trace, 0); ///< HTTP is about to start, after the cache lock.
+        open = true;
+    }
+
+    /** @brief Logs the HTTP duration, including a 401 retry. */
+    ~ShotGridTiming() {
+        if (!open) {
+            return;
+        }
+        const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - started);
+        pms::logFindTrace("exit", trace, elapsed.count());
+    }
+};
 
 /**
  * @brief Access token parsed from a successful auth body. Not stored yet.
@@ -206,7 +244,7 @@ void ShotGridBackend::storeAccessToken(const httplib::Result &response) {
         refresh_token_ = std::move(*issued.refresh);
     }
     token_expires_ = std::chrono::steady_clock::now() + std::chrono::seconds(issued.expiresIn);
-    logAuth(issued.expiresIn);
+    // logAuth(issued.expiresIn);
     notifyCredentialSink();
 }
 
@@ -227,7 +265,7 @@ ShotGridIdentity ShotGridBackend::signInWithSessionToken(const std::string &sess
     refresh_token_ = issued.refresh;
     token_expires_ = std::chrono::steady_clock::now() + std::chrono::seconds(issued.expiresIn);
     label_ = readSignedInLabel(); ///< A failed lookup still leaves the user signed in.
-    logAuth(issued.expiresIn);
+    // logAuth(issued.expiresIn);
     notifyCredentialSink();
     return copyIdentity();
 }
@@ -250,7 +288,7 @@ ShotGridIdentity ShotGridBackend::signInWithRefreshToken(const std::string &refr
     if (label_.empty()) {
         label_ = readSignedInLabel();
     }
-    logAuth(issued.expiresIn);
+    // logAuth(issued.expiresIn);
     notifyCredentialSink();
     return copyIdentity();
 }
@@ -490,7 +528,9 @@ httplib::Result ShotGridBackend::sendSearch(const std::string &url, const nlohma
 }
 
 httplib::Result ShotGridBackend::postSearch(const std::string &url, const nlohmann::json &body) {
-    logSearch(url, body);
+    // logSearch(url, body);
+    const FindTrace *trace = findTrace(); ///< Set only around a version-list find or count.
+    const ShotGridTiming timing(trace, std::chrono::steady_clock::now());
     httplib::Result response = sendSearch(url, body);
     if (!response) {
         throwIfNoHttpResponse("search request failed", response);
@@ -567,7 +607,7 @@ httplib::Result ShotGridBackend::sendUpdate(
 
 httplib::Result ShotGridBackend::putUpdate(
     const std::string &url, const nlohmann::json &body) {
-    logSearch(url, body); ///< Same sink as search: path and body, no token.
+    // logSearch(url, body); ///< Same sink as search: path and body, no token.
     httplib::Result response = sendUpdate(url, body);
     if (!response) {
         throwIfNoHttpResponse("update request failed", response);

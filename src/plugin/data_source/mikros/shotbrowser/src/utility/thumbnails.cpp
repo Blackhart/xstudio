@@ -270,9 +270,9 @@ struct ThumbFetchJob {
 std::optional<std::pair<std::int64_t, std::string>>
 downloadOneThumb(std::int64_t projectId, const ThumbFetchJob &job) {
     const bool stored = thumb::writeBytesIfMissing(job.path, thumb::fetchJpeg(job.url));
-    trace::info(
-        "thumb projectId=" + std::to_string(projectId) + " versionId=" +
-        std::to_string(job.version_id) + " origin=" + (stored ? "download" : "none"));
+    // trace::info(
+        // "thumb projectId=" + std::to_string(projectId) + " versionId=" +
+        // std::to_string(job.version_id) + " origin=" + (stored ? "download" : "none"));
     if (!stored) {
         return std::nullopt;
     }
@@ -323,9 +323,9 @@ void scheduleThumbs(
     for (const std::int64_t versionId : versionIds) {
         const thumb::ThumbPlan cached = thumb::planHttp(root, projectId, versionId);
         if (cached.kind == thumb::ThumbKind::Ready) {
-            trace::info(
-                "thumb projectId=" + std::to_string(projectId) + " versionId=" +
-                std::to_string(versionId) + " origin=cache");
+            // trace::info(
+                // "thumb projectId=" + std::to_string(projectId) + " versionId=" +
+                // std::to_string(versionId) + " origin=cache");
             cachedReady.emplace_back(versionId, thumb::toFileUrl(cached.path));
         } else {
             needFind.push_back(versionId); ///< Still need image URL from the DAL.
@@ -338,7 +338,7 @@ void scheduleThumbs(
         return;
     }
     // These ids still need an image URL from the DAL.
-    trace::info("thumbs versions count=" + std::to_string(needFind.size()));
+    // trace::info("thumbs versions count=" + std::to_string(needFind.size()));
     std::thread([projectId,
                  root,
                  needFind = std::move(needFind),
@@ -350,25 +350,25 @@ void scheduleThumbs(
         fetchJobs.reserve(rows.size());
         for (const poco::VersionThumb &row : rows) {
             if (row.image.empty()) {
-                trace::info(
-                    "thumb projectId=" + std::to_string(projectId) + " versionId=" +
-                    std::to_string(row.id) + " origin=none");
+                // trace::info(
+                    // "thumb projectId=" + std::to_string(projectId) + " versionId=" +
+                    // std::to_string(row.id) + " origin=none");
                 continue;
             }
             const thumb::ThumbPlan plan =
                 thumb::planThumb(root, row.image, row.image_provider, projectId, row.id);
             if (plan.kind == thumb::ThumbKind::Ready) {
-                const char *origin = row.image_provider == "file" ? "file" : "cache";
-                trace::info(
-                    "thumb projectId=" + std::to_string(projectId) + " versionId=" +
-                    std::to_string(row.id) + " origin=" + origin);
+                // const char *origin = row.image_provider == "file" ? "file" : "cache";
+                // trace::info(
+                    // "thumb projectId=" + std::to_string(projectId) + " versionId=" +
+                    // std::to_string(row.id) + " origin=" + origin);
                 ready.emplace_back(row.id, thumb::toFileUrl(plan.path));
                 continue;
             }
             if (plan.kind != thumb::ThumbKind::Fetch) {
-                trace::info(
-                    "thumb projectId=" + std::to_string(projectId) + " versionId=" +
-                    std::to_string(row.id) + " origin=none");
+                // trace::info(
+                    // "thumb projectId=" + std::to_string(projectId) + " versionId=" +
+                    // std::to_string(row.id) + " origin=none");
                 continue;
             }
             ThumbFetchJob job;

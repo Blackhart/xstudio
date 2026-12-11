@@ -226,7 +226,7 @@ const pms::Schema *sharedSchema() {
         static bool logged = false;
         if (!logged) {
             logged = true;
-            trace::failure(err);
+            // trace::failure(err);
         }
         return nullptr;
     }
@@ -423,7 +423,7 @@ std::optional<poco::VersionDetail> findVersionDetailById(std::int64_t versionId)
         }
         return mapVersion(page.rows.front());
     } catch (const std::exception &error) {
-        trace::failure(error);
+        // trace::failure(error);
         return std::nullopt;
     }
 }
@@ -448,7 +448,7 @@ std::optional<poco::VersionDetailExtra> findVersionDetailExtraById(std::int64_t 
         }
         return mapVersionExtra(page.rows.front());
     } catch (const std::exception &error) {
-        trace::failure(error);
+        // trace::failure(error);
         return std::nullopt;
     }
 }
@@ -478,7 +478,7 @@ std::optional<poco::ShotDetail> findShotDetailById(std::int64_t shotId) {
         }
         return mapShot(page.rows.front());
     } catch (const std::exception &error) {
-        trace::failure(error);
+        // trace::failure(error);
         return std::nullopt;
     }
 }
@@ -508,7 +508,7 @@ std::optional<poco::SequenceDetail> findSequenceDetailById(std::int64_t sequence
         }
         return mapSequence(page.rows.front());
     } catch (const std::exception &error) {
-        trace::failure(error);
+        // trace::failure(error);
         return std::nullopt;
     }
 }
@@ -529,7 +529,7 @@ std::optional<std::int64_t> findSequenceShotCountById(std::int64_t sequenceId) {
         }
         return optionalInt(page.rows.front(), "shot_count"); ///< Summary stays off the section read.
     } catch (const std::exception &error) {
-        trace::failure(error);
+        // trace::failure(error);
         return std::nullopt;
     }
 }
@@ -550,7 +550,7 @@ std::optional<poco::AssetDetail> findAssetDetailById(std::int64_t assetId) {
         }
         return mapAsset(page.rows.front());
     } catch (const std::exception &error) {
-        trace::failure(error);
+        // trace::failure(error);
         return std::nullopt;
     }
 }
@@ -571,7 +571,7 @@ std::optional<poco::ProjectDetail> findProjectDetailById(std::int64_t projectId)
         }
         return mapProject(page.rows.front());
     } catch (const std::exception &error) {
-        trace::failure(error);
+        // trace::failure(error);
         return std::nullopt;
     }
 }
@@ -608,7 +608,7 @@ std::vector<poco::NoteDetail> findNotesByVersionId(std::int64_t versionId) {
             });
         return notes;
     } catch (const std::exception &error) {
-        trace::failure(error); ///< The tab stays ready with an empty list.
+        // trace::failure(error); ///< The tab stays ready with an empty list.
         return {};
     }
 }

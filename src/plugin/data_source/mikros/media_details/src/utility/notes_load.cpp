@@ -138,7 +138,7 @@ caf::behavior NotesLoadActor::make_behavior() {
             try {
                 executeNotesLoad(*request); ///< Blocking find stays on this detached thread.
             } catch (const std::exception &caught) {
-                log::failure(caught); ///< A failed load must not take the panel down.
+                // log::failure(caught); ///< A failed load must not take the panel down.
             }
             quit();
         },

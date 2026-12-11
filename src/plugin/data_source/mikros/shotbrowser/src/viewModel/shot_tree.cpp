@@ -512,12 +512,12 @@ void ShotTree::setSelectedSequenceAndShot(std::int64_t sequenceId, std::int64_t 
     }
     dal::setSelectedSequence(sequenceId); ///< Other screens read this id from the DAL.
     dal::setSelectedShot(shotId);
-    trace::select(
-        "sequence",
-        sequenceId != -1,
-        sequenceId == -1 ? 0 : sequenceId,
-        getSequenceNameById(sequenceId));
-    trace::select("shot", shotId != -1, shotId == -1 ? 0 : shotId, getShotNameById(shotId));
+    // trace::select(
+        // "sequence",
+        // sequenceId != -1,
+        // sequenceId == -1 ? 0 : sequenceId,
+        // getSequenceNameById(sequenceId));
+    // trace::select("shot", shotId != -1, shotId == -1 ? 0 : shotId, getShotNameById(shotId));
     sendSelectedSequenceIdAndSelectedShotIdToQml(); ///< Sync both attributes without re-entering.
     emit onSequenceAndShotSelected(sequenceId, shotId);
 }
@@ -704,7 +704,7 @@ caf::message_handler ShotTree::message_handler_extensions() {
                      bool append,
                      const utility::JsonStore &payload) {
         if (requestId != sequence_request_id_->load()) {
-            trace::drop("shot_tree", requestId);
+            // trace::drop("shot_tree", requestId);
             return;
         }
         if (catalog == "shot_tree_count") {

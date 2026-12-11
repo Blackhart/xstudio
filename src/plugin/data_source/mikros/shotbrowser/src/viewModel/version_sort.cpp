@@ -120,8 +120,8 @@ void VersionSort::applySort() {
         return; ///< The same choice does not reload the list.
     }
     dal::setVersionSort(next);
-    log::info(
-        "ui sort versions entity=" + entity + " key=" + key + " direction=" + direction);
+    // log::info(
+        // "ui sort versions entity=" + entity + " key=" + key + " direction=" + direction);
     emit onVersionSortSelected();
 }
 

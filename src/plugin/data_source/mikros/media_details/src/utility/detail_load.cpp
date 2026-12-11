@@ -435,7 +435,7 @@ std::int64_t publishParentDetails(
             utility::JsonStore(parentSectionsJson(parents)));
         return parents.sequence_id;
     } catch (const std::exception &error) {
-        log::failure(error); ///< The panel stays ready with the link names.
+        // log::failure(error); ///< The panel stays ready with the link names.
         return 0;
     }
 }
@@ -470,7 +470,7 @@ void publishExtraDetails(
             "version_detail_extra",
             utility::JsonStore(std::move(payload)));
     } catch (const std::exception &error) {
-        log::failure(error); ///< The panel stays ready without the slow fields.
+        // log::failure(error); ///< The panel stays ready without the slow fields.
     }
 }
 
@@ -561,7 +561,7 @@ caf::behavior MediaDetailLoadActor::make_behavior() {
             try {
                 executeMediaDetailLoad(*request); ///< Blocking finds stay on this detached thread.
             } catch (const std::exception &caught) {
-                log::failure(caught); ///< A failed load must not take the panel down.
+                // log::failure(caught); ///< A failed load must not take the panel down.
             }
             quit();
         },

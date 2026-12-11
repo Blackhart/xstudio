@@ -271,8 +271,8 @@ std::int64_t ProjectSelector::readSelectedProjectFromQml() const {
 
 void ProjectSelector::setSelectedProject(std::int64_t projectId) {
     dal::setSelectedProject(projectId); ///< Slots read the id that was just chosen.
-    trace::select(
-        "project", projectId != -1, projectId == -1 ? 0 : projectId, nameOf(projectId));
+    // trace::select(
+        // "project", projectId != -1, projectId == -1 ? 0 : projectId, nameOf(projectId));
     emit onProjectSelected(projectId);
 }
 
@@ -307,11 +307,11 @@ void ProjectSelector::loadProjectsAsync() {
     }
     showProjectsPlaceholder("Loading…"); ///< The combo keeps this until the first page arrives.
     // First project catalog of this panel session.
-    trace::info("ui open shot browser");
+    // trace::info("ui open shot browser");
     const std::uint64_t requestId = ++(*project_request_id_); ///< Drop pages from the previous project load.
     page_ = [this](std::uint64_t id, bool append, const utility::JsonStore &payload) {
         if (id != project_request_id_->load()) {
-            trace::drop("project", id);
+            // trace::drop("project", id);
             return;
         }
         updateProjectList(append, payload);
@@ -429,7 +429,7 @@ void ProjectSelector::clearSelectionWhenHidden() {
         }
         if (!projectPassesFilters(project)) {
             // A hidden project is cleared and the catalogs reload.
-            trace::info("ui filter projects");
+            // trace::info("ui filter projects");
             clearProjectSelected(); ///< The trees follow None.
         }
         return;

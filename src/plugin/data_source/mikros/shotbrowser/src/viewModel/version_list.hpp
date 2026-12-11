@@ -56,8 +56,9 @@ class VersionList : public QObject {
      * The request id always moves. Resets the continuation cursor. Parents are the
      * sequence, shot, and asset stored by the DAL. Applies `search_query_` when set.
      * Returns before the pages arrive.
+     * @param cause User action that started the load, such as `shot` or `shelf`.
      */
-    void loadVersionsAsync();
+    void loadVersionsAsync(const char *cause);
 
     /**
      * @brief Stores a name-or-id filter and loads the first matching page.

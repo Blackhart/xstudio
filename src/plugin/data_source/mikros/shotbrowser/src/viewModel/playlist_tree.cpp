@@ -142,7 +142,7 @@ void PlaylistTree::adoptUiThread() {
     }
     moveToThread(app->thread()); ///< Children, including `rows_`, follow this object.
     if (thread() != app->thread()) {
-        trace::error("playlist tree stayed off the UI thread"); ///< The view would copy indexes too late.
+        // trace::error("playlist tree stayed off the UI thread"); ///< The view would copy indexes too late.
     }
 }
 
@@ -235,7 +235,7 @@ void PlaylistTree::open_playlist(const std::string &text) {
     try {
         body = nlohmann::json::parse(text);
     } catch (const std::exception &) {
-        log::error("open_playlist request is not json");
+        // log::error("open_playlist request is not json");
         return;
     }
     if (!body.is_object()) {
@@ -243,9 +243,9 @@ void PlaylistTree::open_playlist(const std::string &text) {
     }
     const std::int64_t playlistId = body.value("playlistId", std::int64_t{0});
     const std::string name = body.value("name", std::string());
-    trace::info(
-        "ui open playlist id=" + std::to_string(playlistId) + " name=" +
-        trace::quoted(name)); ///< Open loads the playlist versions into the viewer.
+    // trace::info(
+        // "ui open playlist id=" + std::to_string(playlistId) + " name=" +
+        // trace::quoted(name)); ///< Open loads the playlist versions into the viewer.
     const std::int64_t projectId =
         dal::selectedProject() == -1 ? std::int64_t{0} : dal::selectedProject();
     mikros_shotbrowser::openPlaylist(panel_, playlistId, projectId, name);
@@ -262,9 +262,9 @@ void PlaylistTree::expandPlaylist() {
     }
     const std::int64_t playlistId = nodes_[static_cast<std::size_t>(index)].header.id();
     if (!versionsReady(playlistId)) {
-        trace::info(
-            "ui unfold playlist id=" + std::to_string(playlistId) + " name=" +
-            trace::quoted(name)); ///< Unfold loads this playlist's versions.
+        // trace::info(
+            // "ui unfold playlist id=" + std::to_string(playlistId) + " name=" +
+            // trace::quoted(name)); ///< Unfold loads this playlist's versions.
         loadVersionsForPlaylistAsync(playlistId); ///< Unfold loads versions.
     }
 }
@@ -333,7 +333,7 @@ void PlaylistTree::loadPlaylistListAsync() {
 
 void PlaylistTree::loadPlaylistsFromNameOrIdAsync(const std::string &text) {
     // Empty text clears the filter and reloads.
-    trace::info("ui search playlists text=" + trace::quoted(text));
+    // trace::info("ui search playlists text=" + trace::quoted(text));
     search_query_ = text; ///< Empty clears the filter; the DAL trims before Where.
     loadPlaylistListAsync();
 }
@@ -342,7 +342,7 @@ void PlaylistTree::loadMorePlaylistsAsync() {
     if (dal::selectedProject() == -1 || !next_cursor_ || more_incoming_) {
         return; ///< Nothing left to fetch, or a more-page is already on the way.
     }
-    trace::info("ui scroll playlists"); ///< The next playlist page follows this line.
+    // trace::info("ui scroll playlists"); ///< The next playlist page follows this line.
     more_incoming_ = true;
     const std::uint64_t requestId = playlist_request_id_->load(); ///< Same generation as the first page.
     CatalogLoadRequest request = makeCatalogRequest(
@@ -443,7 +443,7 @@ std::size_t PlaylistTree::playlistNodeCount() const { return nodes_.size(); }
 void PlaylistTree::updatePlaylistFooter(
     std::uint64_t requestId, const utility::JsonStore &payload) {
     if (requestId != playlist_request_id_->load()) {
-        trace::drop("playlist_count", requestId); ///< clearPlaylists bumped the id on selection change.
+        // trace::drop("playlist_count", requestId); ///< clearPlaylists bumped the id on selection change.
         return;
     }
     playlist_total_ = payload.value("playlists", 0);
@@ -547,7 +547,7 @@ bool PlaylistTree::isPlaylistOpen(int playlistIndex) const {
 void PlaylistTree::updatePlaylistList(
     std::uint64_t requestId, bool append, const utility::JsonStore &payload) {
     if (requestId != playlist_request_id_->load()) {
-        trace::drop("playlist_tree", requestId); ///< clearPlaylists bumped the id on selection change.
+        // trace::drop("playlist_tree", requestId); ///< clearPlaylists bumped the id on selection change.
         return;
     }
     more_incoming_ = false; ///< This page arrived; another more-request may start.
@@ -569,7 +569,7 @@ void PlaylistTree::addPlaylistCards(
         return; ///< The TreeView inserts these playlists on the UI thread.
     }
     if (requestId != playlist_request_id_->load()) {
-        trace::drop("playlist_tree", requestId); ///< clearPlaylists bumped the id before this page was shown.
+        // trace::drop("playlist_tree", requestId); ///< clearPlaylists bumped the id before this page was shown.
         return;
     }
     if (!append) {
@@ -868,7 +868,7 @@ caf::message_handler PlaylistTree::message_handler_extensions() {
                      std::int64_t playlistId,
                      const utility::JsonStore &payload) {
         if (dal::selectedProject() != projectId) {
-            trace::drop(catalog.c_str(), requestId); ///< The user picked another project.
+            // trace::drop(catalog.c_str(), requestId); ///< The user picked another project.
             return;
         }
         if (catalog == "playlist_count") {

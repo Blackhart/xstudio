@@ -250,9 +250,9 @@ void scheduleOneThumb(
     const std::filesystem::path root = thumb::thumbRoot();
     const ThumbPlan cached = planHttp(root, projectId, versionId);
     if (cached.kind == ThumbKind::Ready) {
-        trace::info(
-            "thumb projectId=" + std::to_string(projectId) + " versionId=" +
-            std::to_string(versionId) + " origin=cache");
+        // trace::info(
+            // "thumb projectId=" + std::to_string(projectId) + " versionId=" +
+            // std::to_string(versionId) + " origin=cache");
         onReady(toFileUrl(cached.path));
         return;
     }
@@ -264,23 +264,23 @@ void scheduleOneThumb(
                  onReady = std::move(onReady)]() mutable {
         const ThumbPlan plan = planThumb(root, image, imageProvider, projectId, versionId);
         if (plan.kind == ThumbKind::Ready) {
-            const char *origin = imageProvider == "file" ? "file" : "cache";
-            trace::info(
-                "thumb projectId=" + std::to_string(projectId) + " versionId=" +
-                std::to_string(versionId) + " origin=" + origin);
+            // const char *origin = imageProvider == "file" ? "file" : "cache";
+            // trace::info(
+                // "thumb projectId=" + std::to_string(projectId) + " versionId=" +
+                // std::to_string(versionId) + " origin=" + origin);
             onReady(toFileUrl(plan.path));
             return;
         }
         if (plan.kind != ThumbKind::Fetch) {
-            trace::info(
-                "thumb projectId=" + std::to_string(projectId) + " versionId=" +
-                std::to_string(versionId) + " origin=none");
+            // trace::info(
+                // "thumb projectId=" + std::to_string(projectId) + " versionId=" +
+                // std::to_string(versionId) + " origin=none");
             return;
         }
         const bool stored = writeBytesIfMissing(plan.path, fetchJpeg(image));
-        trace::info(
-            "thumb projectId=" + std::to_string(projectId) + " versionId=" +
-            std::to_string(versionId) + " origin=" + (stored ? "download" : "none"));
+        // trace::info(
+            // "thumb projectId=" + std::to_string(projectId) + " versionId=" +
+            // std::to_string(versionId) + " origin=" + (stored ? "download" : "none"));
         if (stored) {
             onReady(toFileUrl(plan.path));
         }

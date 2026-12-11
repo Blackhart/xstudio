@@ -161,16 +161,16 @@ void AssetList::setSelectedAsset(std::int64_t assetId) {
         if (asset_ && !asset_->value().empty()) {
             asset_->set_value("", false); ///< Do not re-enter the asset handler.
         }
-        trace::select("asset", false, 0, {});
+        // trace::select("asset", false, 0, {});
     } else {
-        std::optional<poco::Asset> asset;
-        for (const poco::Asset &row : assets_) {
-            if (row.id == assetId) {
-                asset = row;
-                break;
-            }
-        }
-        logSelection("asset", asset);
+        // std::optional<poco::Asset> asset;
+        // for (const poco::Asset &row : assets_) {
+        //     if (row.id == assetId) {
+        //         asset = row;
+        //         break;
+        //     }
+        // }
+        // logSelection("asset", asset);
     }
     emit onAssetSelected(assetId);
 }
@@ -210,7 +210,7 @@ void AssetList::loadAssetsAsync() {
 
 void AssetList::loadAssetsFromNameOrIdAsync(const std::string &text) {
     // Empty text clears the filter and reloads.
-    trace::info("ui search assets text=" + trace::quoted(text));
+    // trace::info("ui search assets text=" + trace::quoted(text));
     search_query_ = text; ///< Empty clears the filter; the DAL trims before Where.
     loadAssetsAsync();
 }
@@ -219,7 +219,7 @@ void AssetList::loadMoreAssetsAsync() {
     if (dal::selectedProject() == -1 || !next_cursor_ || more_incoming_) {
         return; ///< Nothing left to fetch, or a more-page is already on the way.
     }
-    trace::info("ui scroll assets"); ///< The next asset page follows this line.
+    // trace::info("ui scroll assets"); ///< The next asset page follows this line.
     more_incoming_ = true;
     const std::uint64_t requestId = asset_request_id_->load(); ///< Same generation as the first page.
     CatalogLoadRequest request =
@@ -307,7 +307,7 @@ caf::message_handler AssetList::message_handler_extensions() {
                      bool append,
                      const utility::JsonStore &payload) {
         if (requestId != asset_request_id_->load()) {
-            trace::drop("asset", requestId);
+            // trace::drop("asset", requestId);
             return;
         }
         if (catalog == "asset_count") {

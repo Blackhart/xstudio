@@ -154,9 +154,9 @@ std::string formatDalFailure(const std::string &what) {
 
 } // namespace
 
-void info(std::string_view message) { spdlog::info("[mikros] {}", message); }
+void info(std::string_view message) { /* spdlog::info("[mikros] {}", message); */ }
 
-void error(std::string_view message) { spdlog::error("[mikros] {}", message); }
+void error(std::string_view message) { /* spdlog::error("[mikros] {}", message); */ }
 
 void select(const char *entity, bool chosen, std::int64_t id, const std::string &name) {
     if (!chosen) {

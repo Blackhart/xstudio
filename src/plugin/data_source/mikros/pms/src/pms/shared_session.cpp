@@ -91,7 +91,7 @@ void notifyIdentity(ShotGridIdentityChange change) {
  * @brief Forwards one line to the installed sink when present.
  * @param message Trace body.
  */
-void emitInfo(std::string_view message) {
+[[maybe_unused]] void emitInfo(std::string_view message) {
     if (infoSink()) {
         infoSink()(message);
     }
@@ -119,7 +119,7 @@ std::string escapeQuoted(const std::string &text) {
  * @param text dump() output.
  * @return The same text without a final newline.
  */
-std::string trimNewline(std::string text) {
+[[maybe_unused]] std::string trimNewline(std::string text) {
     if (!text.empty() && text.back() == '\n') {
         text.pop_back();
     }
@@ -229,7 +229,7 @@ std::string formatFieldValue(const Value &value) {
  * @param page Rows and continuation cursor.
  * @return One `page` body, with every field on each row.
  */
-std::string formatPage(const char *source, const std::string &entity, const Page &page) {
+[[maybe_unused]] std::string formatPage(const char *source, const std::string &entity, const Page &page) {
     std::ostringstream out;
     out << "page source=" << source << " entity=" << entity << " rows=" << page.rows.size()
         << " next_cursor=";
@@ -279,10 +279,10 @@ ShotGridEnv readShotGridEnv() {
  * @brief Logs the site URL and mapping path.
  * @param env Values from `readShotGridEnv`.
  */
-void logShotGridSite(const ShotGridEnv &env) {
-    emitInfo(
-        "shotgrid site url=\"" + escapeQuoted(env.url) + "\" mapping=\"" +
-        escapeQuoted(env.mappingPath) + "\"");
+[[maybe_unused]] void logShotGridSite(const ShotGridEnv &env) {
+    // emitInfo(
+        // "shotgrid site url=\"" + escapeQuoted(env.url) + "\" mapping=\"" +
+        // escapeQuoted(env.mappingPath) + "\"");
 }
 
 /**
@@ -295,20 +295,20 @@ CacheOptions buildCacheOptions(const std::string &backendName) {
     options.ttl = std::chrono::seconds(cacheTtlSeconds().value);
     options.max_bytes = static_cast<std::size_t>(cacheMaxBytes().value);
     options.backend_name = backendName;
-    emitInfo(
-        "cache ttl_seconds=" + std::to_string(options.ttl.count()) +
-        " max_bytes=" + std::to_string(options.max_bytes));
+    // emitInfo(
+        // "cache ttl_seconds=" + std::to_string(options.ttl.count()) +
+        // " max_bytes=" + std::to_string(options.max_bytes));
     options.trace_ir = [](const Ir &ir) {
-        emitInfo("request intermediate representation\n" + trimNewline(dump(ir)));
+        // emitInfo("request intermediate representation\n" + trimNewline(dump(ir)));
     };
     options.trace_cache = [](const char *verdict, const std::string &entity) {
-        emitInfo(std::string("cache ") + verdict + " entity=" + entity);
+        // emitInfo(std::string("cache ") + verdict + " entity=" + entity);
     };
     options.trace_fallback = [](const std::string &name, const std::string &entity) {
-        emitInfo("fallback backend=" + name + " entity=" + entity);
+        // emitInfo("fallback backend=" + name + " entity=" + entity);
     };
     options.trace_page = [](const char *source, const std::string &entity, const Page &page) {
-        emitInfo(formatPage(source, entity, page));
+        // emitInfo(formatPage(source, entity, page));
     };
     return options;
 }
@@ -409,13 +409,13 @@ class SharedPms {
     static std::unique_ptr<Backend> buildBackend() {
         if (usesShotGrid()) {
             const ShotGridEnv env = readShotGridEnv();
-            logShotGridSite(env);
+            // logShotGridSite(env);
             ShotGridSite site;
             site.base_url = env.url;
             auto sg = std::make_unique<ShotGridBackend>(std::move(site), env.mappingPath);
             sg->setSearchLog(
-                [](const std::string &payload) { emitInfo("shotgrid payload " + payload); });
-            sg->setAuthLog([](const std::string &line) { emitInfo("shotgrid " + line); });
+                [](const std::string &payload) { /* emitInfo("shotgrid payload " + payload); */ });
+            sg->setAuthLog([](const std::string &line) { /* emitInfo("shotgrid " + line); */ });
             sg->setCredentialSink(credentialSink()); ///< A sink set before launch still applies.
             return sg;
         }

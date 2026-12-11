@@ -13,11 +13,11 @@
 namespace xstudio::mikros_media_details::log {
 
 void info(std::string_view message) {
-    spdlog::info("[mikros] media_details {}", message);
+    // spdlog::info("[mikros] media_details {}", message);
 }
 
 void error(std::string_view message) {
-    spdlog::error("[mikros] media_details {}", message);
+    // spdlog::error("[mikros] media_details {}", message);
 }
 
 void failure(const std::exception &caught) {
