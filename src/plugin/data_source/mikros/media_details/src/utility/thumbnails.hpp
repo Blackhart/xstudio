@@ -36,6 +36,7 @@ std::filesystem::path thumbRoot();
  * @param versionId Version id for the cache path.
  * @param image URL or filesystem path from the version row. Empty means none.
  * @param imageProvider `http`, `file`, or empty.
+ * @param requestId Request id of the media selection.
  * @param onReady Called with a `file://` URL when an image is ready. Not called when none.
  */
 void scheduleOneThumb(
@@ -43,6 +44,7 @@ void scheduleOneThumb(
     std::int64_t versionId,
     std::string image,
     std::string imageProvider,
+    std::uint64_t requestId,
     std::function<void(std::string fileUrl)> onReady);
 
 } // namespace xstudio::mikros_media_details

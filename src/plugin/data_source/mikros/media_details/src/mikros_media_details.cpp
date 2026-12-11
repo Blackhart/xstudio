@@ -29,7 +29,7 @@ MikrosMediaDetails::MikrosMediaDetails(
     } catch (const std::exception &err) {
         // A missing SHOTGRID_MAPPING throws inside this constructor. Letting it
         // escape destroys the actor while it is already a broadcast subscriber.
-        // log::error(std::string("media details session: ") + err.what());
+        log::report("session", "", err.what());
     }
     make_behavior(); ///< Sets the actor address the attributes already use.
     connect_to_ui();

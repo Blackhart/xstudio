@@ -194,9 +194,9 @@ void VersionNotes::on_screen_media_changed(
                     showNotMikros();
                     return;
                 }
-                // log::info(
-                    // "ui load notes version=" +
-                    // std::to_string(*versionId)); ///< The notes find follows this media change.
+                log::info(
+                    "ui load catalog=notes request=" + std::to_string(generation) + " version=" +
+                    std::to_string(*versionId)); ///< The notes find follows this media change.
                 loadNotesFromIdAsync(*versionId, generation);
             },
             [=](const caf::error &) {

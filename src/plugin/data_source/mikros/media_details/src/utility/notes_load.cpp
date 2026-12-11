@@ -6,6 +6,8 @@
 
 #include "utility/notes_load.hpp"
 
+#include "pms/log_scope.hpp"
+
 #include "model/dal/dal.hpp"
 #include "model/log.hpp"
 #include "model/poco/note_detail.hpp"
@@ -135,10 +137,11 @@ caf::behavior NotesLoadActor::make_behavior() {
                 quit(); ///< A missing token has nothing to load.
                 return;
             }
+            const pms::LogScope scope(request->request_id, "notes");
             try {
                 executeNotesLoad(*request); ///< Blocking find stays on this detached thread.
             } catch (const std::exception &caught) {
-                // log::failure(caught); ///< A failed load must not take the panel down.
+                log::failure(caught); ///< A failed load must not take the panel down.
             }
             quit();
         },

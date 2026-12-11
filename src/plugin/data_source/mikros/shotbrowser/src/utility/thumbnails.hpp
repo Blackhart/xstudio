@@ -34,11 +34,15 @@ std::filesystem::path thumbRoot();
  * Cache hits may call `onBatchReady` on the caller thread. Other work runs off
  * the actor. Callbacks may run on a worker thread; the caller marshals to the UI.
  * @param projectId Project id for the cache path.
+ * @param requestId Request id of the page that asked for these thumbs.
+ * @param catalog Catalog name on the summary line, such as `version_thumbs`.
  * @param versionIds Version ids to resolve.
  * @param onBatchReady Called with ready `{id, file:// URL}` pairs, coalesced.
  */
 void scheduleThumbs(
     std::int64_t projectId,
+    std::uint64_t requestId,
+    const char *catalog,
     std::vector<std::int64_t> versionIds,
     std::function<void(std::vector<std::pair<std::int64_t, std::string>>)> onBatchReady);
 

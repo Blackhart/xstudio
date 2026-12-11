@@ -7,6 +7,7 @@
 #include "utility/media.hpp"
 
 #include "model/dal/dal.hpp"
+#include "pms/log_scope.hpp"
 #include "model/log.hpp"
 #include "utility/home.hpp"
 #include "utility/sequence_path.hpp"
@@ -228,30 +229,42 @@ bool needsSignedMovieUrl(
 
 void scheduleVersionTranscodedResolve(
     std::int64_t projectId,
+    std::uint64_t requestId,
+    const char *catalog,
     const std::vector<poco::VersionListElement> &rows,
     std::function<void(std::vector<poco::VersionTranscodedMedia>)> onBatchReady) {
-    if (!onBatchReady || rows.empty() || projectId == -1) {
+    if (!onBatchReady || rows.empty() || projectId == -1 || catalog == nullptr) {
         return;
     }
     std::vector<std::int64_t> missing;
     missing.reserve(rows.size());
+    std::size_t local = 0;
     for (const poco::VersionListElement &row : rows) {
         if (needsSignedMovieUrl(row.frames, row.movie, row.frame_range, row.id, projectId)) {
             missing.push_back(row.id);
         } else {
-            // log::info(
-                // "transcoded skip versionId=" + std::to_string(row.id) +
-                // " reason=local_or_cache");
+            ++local;
         }
     }
+    const std::size_t count = rows.size();
     if (missing.empty()) {
+        log::info(
+            "movies request=" + std::to_string(requestId) + " catalog=" + catalog +
+            " count=" + std::to_string(count) + " local=" + std::to_string(local) +
+            " resolve=0 ready=0");
         return;
     }
-    // These versions still need a signed movie URL.
-    // log::info("resolve movies count=" + std::to_string(missing.size()));
-    std::thread([missing = std::move(missing), onBatchReady = std::move(onBatchReady)]() mutable {
-        const std::vector<poco::VersionTranscodedMedia> found =
-            dal::findVersionTranscodedMovies(missing);
+    std::thread([requestId,
+                 catalog,
+                 count,
+                 local,
+                 missing = std::move(missing),
+                 onBatchReady = std::move(onBatchReady)]() mutable {
+        std::vector<poco::VersionTranscodedMedia> found;
+        {
+            const pms::LogScope scope(requestId, catalog);
+            found = dal::findVersionTranscodedMovies(missing);
+        }
         std::vector<poco::VersionTranscodedMedia> ready;
         ready.reserve(found.size());
         for (const poco::VersionTranscodedMedia &row : found) {
@@ -259,6 +272,11 @@ void scheduleVersionTranscodedResolve(
                 ready.push_back(row);
             }
         }
+        log::info(
+            "movies request=" + std::to_string(requestId) + " catalog=" + catalog +
+            " count=" + std::to_string(count) + " local=" + std::to_string(local) +
+            " resolve=" + std::to_string(missing.size()) + " ready=" +
+            std::to_string(ready.size()));
         if (!ready.empty()) {
             onBatchReady(std::move(ready));
         }
@@ -358,7 +376,7 @@ void ensureNamedPlaylist(
                             if (then_err) {
                                 then_err(err);
                             } else {
-                                // log::error("create_playlist add " + caf::to_string(err));
+                                log::report("create_playlist", "add", caf::to_string(err));
                             }
                         });
             },
@@ -366,7 +384,7 @@ void ensureNamedPlaylist(
                 if (then_err) {
                     then_err(err);
                 } else {
-                    // log::error("create_playlist get " + caf::to_string(err));
+                    log::report("create_playlist", "get", caf::to_string(err));
                 }
             });
 }
@@ -378,7 +396,7 @@ void createPlaylist(
     std::function<void(const caf::error &)> then_err) {
     auto global = panel.system().registry().template get<caf::actor>(global_registry);
     if (!global) {
-        // log::error("create_playlist session missing");
+        log::report("create_playlist", "session", "session missing");
         if (then_err) {
             then_err(caf::make_error(xstudio_error::error, "session missing"));
         }
@@ -403,8 +421,7 @@ void createPlaylist(
                             if (then_err) {
                                 then_err(err);
                             } else {
-                                // log::error(
-                                    // "create_playlist next name " + caf::to_string(err));
+                                log::report("create_playlist", "name", caf::to_string(err));
                             }
                         });
             },
@@ -412,7 +429,7 @@ void createPlaylist(
                 if (then_err) {
                     then_err(err);
                 } else {
-                    // log::error("create_playlist session " + caf::to_string(err));
+                    log::report("create_playlist", "session", caf::to_string(err));
                 }
             });
 }
@@ -441,7 +458,7 @@ void selectMediaByUuid(
                 if (then_err) {
                     then_err(err);
                 } else {
-                    // log::error("selectAddedMedia select " + caf::to_string(err));
+                    log::report("select_media", "select", caf::to_string(err));
                 }
             });
 }
@@ -488,7 +505,7 @@ utility::UuidActor spawnVersionMedia(
                 framesSource = uuid;
             }
         } catch (const std::exception &caught) {
-            // log::failure(caught); ///< A bad sequence spec must not drop the movie source.
+            log::failure(caught); ///< A bad sequence spec must not drop the movie source.
         }
     }
     if (sources.empty()) {
@@ -518,7 +535,7 @@ void placeVersionMedia(
     const utility::UuidActor media =
         spawnVersionMedia(panel, paths, name, versionId, rate);
     if (!media.actor()) {
-        // log::error("add_version_to_playlist no sources");
+        log::report("add_version_to_playlist", "sources", "no sources");
         if (then_err) {
             then_err(caf::make_error(xstudio_error::error, "no media sources"));
         }
@@ -536,7 +553,7 @@ void placeVersionMedia(
                 if (then_err) {
                     then_err(err);
                 } else {
-                    // log::error("add_version_to_playlist add " + caf::to_string(err));
+                    log::report("add_version_to_playlist", "add", caf::to_string(err));
                 }
             });
 }
@@ -550,14 +567,14 @@ void addVersionToPlaylist(
     std::function<void(utility::UuidActor)> then_ok,
     std::function<void(const caf::error &)> then_err) {
     if (paths.frames_spec.empty() && paths.movie_path.empty()) {
-        // log::error("add_version_to_playlist empty paths");
+        log::report("add_version_to_playlist", "paths", "empty paths");
         if (then_err) {
             then_err(caf::make_error(xstudio_error::error, "empty media paths"));
         }
         return;
     }
     if (!playlist.actor()) {
-        // log::error("add_version_to_playlist playlist missing");
+        log::report("add_version_to_playlist", "playlist", "playlist missing");
         if (then_err) {
             then_err(caf::make_error(xstudio_error::error, "playlist missing"));
         }
@@ -604,8 +621,7 @@ void addVersionToPlaylist(
                         if (then_err) {
                             then_err(err);
                         } else {
-                            // log::error(
-                                // "add_version_to_playlist rate " + caf::to_string(err));
+                            log::report("add_version_to_playlist", "rate", caf::to_string(err));
                         }
                     });
         },
@@ -619,7 +635,7 @@ void selectAddedMedia(
     std::function<void(utility::UuidActor)> then_ok,
     std::function<void(const caf::error &)> then_err) {
     if (!playlist.actor()) {
-        // log::error("selectAddedMedia playlist missing");
+        log::report("select_media", "playlist", "playlist missing");
         if (then_err) {
             then_err(caf::make_error(xstudio_error::error, "playlist missing"));
         }
@@ -632,8 +648,8 @@ void selectAddedMedia(
         [&panel, playlist, versionId, then_ok = std::move(then_ok), then_err = std::move(then_err)](
             std::optional<utility::UuidActor> media) {
             if (!media) {
-                // log::error(
-                    // "selectAddedMedia missing versionId=" + std::to_string(versionId));
+                log::report(
+                    "select_media", "missing", "versionId=" + std::to_string(versionId));
                 if (then_err) {
                     then_err(caf::make_error(xstudio_error::error, "media missing"));
                 }
@@ -680,7 +696,7 @@ void clearPlaylistMedia(
                             if (then_err) {
                                 then_err(err);
                             } else {
-                                // log::error("clearPlaylistMedia " + caf::to_string(err));
+                                log::report("clear_playlist_media", "clear", caf::to_string(err));
                             }
                         });
             },
@@ -688,7 +704,7 @@ void clearPlaylistMedia(
                 if (then_err) {
                     then_err(err);
                 } else {
-                    // log::error("clearPlaylistMedia list " + caf::to_string(err));
+                    log::report("clear_playlist_media", "list", caf::to_string(err));
                 }
             });
 }
@@ -702,7 +718,7 @@ void withSession(
     std::function<void(const caf::error &)> then_err) {
     auto global = panel.system().registry().template get<caf::actor>(global_registry);
     if (!global) {
-        // log::error("withSession session missing");
+        log::report("session", "missing", "session missing");
         if (then_err) {
             then_err(caf::make_error(xstudio_error::error, "session missing"));
         }
@@ -726,7 +742,7 @@ void withSession(
                 if (then_err) {
                     then_err(err);
                 } else {
-                    // log::error("withSession " + caf::to_string(err));
+                    log::report("session", "get", caf::to_string(err));
                 }
             });
 }
@@ -776,8 +792,7 @@ void ensurePreviewPlaylist(
                         if (then_err) {
                             then_err(err);
                         } else {
-                            // log::error(
-                                // "ensurePreviewPlaylist add " + caf::to_string(err));
+                            log::report("preview_playlist", "add", caf::to_string(err));
                         }
                     });
         },
@@ -830,7 +845,7 @@ void clearPreview(plugin::StandardPlugin &panel) {
                     });
         },
         [](const caf::error &err) {
-            // log::error("clear_preview session " + caf::to_string(err));
+            log::report("clear_preview", "session", caf::to_string(err));
         });
 }
 
@@ -895,42 +910,50 @@ void previewVersion(
                                         versionId,
                                         [versionId, name, paths](utility::UuidActor) {
                                             g_preview.version_id = versionId;
-                                            // log::info(
-                                                // "preview_version version=" + name + "|" +
-                                                // std::to_string(versionId) + " frames=" +
-                                                // paths.frames_spec +
-                                                // " movie=" + paths.movie_path);
+                                            log::done(
+                                                "version",
+                                                "preview",
+                                                "id=" + std::to_string(versionId) + " name=" +
+                                                    log::quoted(name) + " frames=" +
+                                                    log::quoted(paths.frames_spec) + " movie=" +
+                                                    log::quoted(paths.movie_path));
                                         },
                                         [versionId](const caf::error &err) {
-                                            // log::error(
-                                                // "preview_version select versionId=" +
-                                                // std::to_string(versionId) + " " +
-                                                // caf::to_string(err));
+                                            log::report(
+                                                "preview_version",
+                                                "select",
+                                                "versionId=" + std::to_string(versionId) + " " +
+                                                    caf::to_string(err));
                                         });
                                 },
                                 [versionId](const caf::error &err) {
-                                    // log::error(
-                                        // "preview_version add versionId=" +
-                                        // std::to_string(versionId) + " " +
-                                        // caf::to_string(err));
+                                    log::report(
+                                        "preview_version",
+                                        "add",
+                                        "versionId=" + std::to_string(versionId) + " " +
+                                            caf::to_string(err));
                                 });
                         },
                         [versionId](const caf::error &err) {
-                            // log::error(
-                                // "preview_version clear media versionId=" +
-                                // std::to_string(versionId) + " " + caf::to_string(err));
+                            log::report(
+                                "preview_version",
+                                "clear",
+                                "versionId=" + std::to_string(versionId) + " " +
+                                    caf::to_string(err));
                         });
                 },
                 [versionId](const caf::error &err) {
-                    // log::error(
-                        // "preview_version playlist versionId=" +
-                        // std::to_string(versionId) + " " + caf::to_string(err));
+                    log::report(
+                        "preview_version",
+                        "playlist",
+                        "versionId=" + std::to_string(versionId) + " " + caf::to_string(err));
                 });
         },
         [versionId](const caf::error &err) {
-            // log::error(
-                // "preview_version retrieve versionId=" + std::to_string(versionId) + " " +
-                // caf::to_string(err));
+            log::report(
+                "preview_version",
+                "retrieve",
+                "versionId=" + std::to_string(versionId) + " " + caf::to_string(err));
         });
 }
 
@@ -965,35 +988,43 @@ void openVersion(plugin::StandardPlugin &panel, const utility::JsonStore &reques
                                 versionId,
                                 [versionId, name, paths, resolvedPlaylistName](
                                     utility::UuidActor) {
-                                    // log::info(
-                                        // "open_version version=" + name + "|" +
-                                        // std::to_string(versionId) + " frames=" +
-                                        // paths.frames_spec + " movie=" + paths.movie_path +
-                                        // " playlist=" + resolvedPlaylistName);
+                                    log::done(
+                                        "version",
+                                        "open",
+                                        "id=" + std::to_string(versionId) + " name=" +
+                                            log::quoted(name) + " frames=" +
+                                            log::quoted(paths.frames_spec) + " movie=" +
+                                            log::quoted(paths.movie_path) + " playlist=" +
+                                            log::quoted(resolvedPlaylistName));
                                 },
                                 [versionId](const caf::error &err) {
-                                    // log::error(
-                                        // "open_version select versionId=" +
-                                        // std::to_string(versionId) + " " +
-                                        // caf::to_string(err));
+                                    log::report(
+                                        "open_version",
+                                        "select",
+                                        "versionId=" + std::to_string(versionId) + " " +
+                                            caf::to_string(err));
                                 });
                         },
                         [versionId](const caf::error &err) {
-                            // log::error(
-                                // "open_version add_version versionId=" +
-                                // std::to_string(versionId) + " " + caf::to_string(err));
+                            log::report(
+                                "open_version",
+                                "add",
+                                "versionId=" + std::to_string(versionId) + " " +
+                                    caf::to_string(err));
                         });
                 },
                 [versionId](const caf::error &err) {
-                    // log::error(
-                        // "open_version create_playlist versionId=" +
-                        // std::to_string(versionId) + " " + caf::to_string(err));
+                    log::report(
+                        "open_version",
+                        "playlist",
+                        "versionId=" + std::to_string(versionId) + " " + caf::to_string(err));
                 });
         },
         [versionId](const caf::error &err) {
-            // log::error(
-                // "open_version retrieve versionId=" + std::to_string(versionId) + " " +
-                // caf::to_string(err));
+            log::report(
+                "open_version",
+                "retrieve",
+                "versionId=" + std::to_string(versionId) + " " + caf::to_string(err));
         });
 }
 
@@ -1128,7 +1159,7 @@ class RetrievePlaylistMediaActor : public caf::event_based_actor {
                              {"moviePath", item.movie_path}});
                     }
                 } catch (const std::exception &caught) {
-                    // log::failure(caught); ///< A failed retrieve must not take the panel down.
+                    log::failure(caught); ///< A failed retrieve must not take the panel down.
                 }
                 return utility::JsonStore(nlohmann::json{{"media", std::move(media)}});
             },
@@ -1254,7 +1285,7 @@ void addResolvedPlaylistMedia(
     const utility::UuidActor &playlist,
     const std::vector<ReadyPlaylistMedia> &ready) {
     if (!playlist.actor()) {
-        // log::error("open_playlist playlist missing");
+        log::report("open_playlist", "playlist", "playlist missing");
         return;
     }
     collectStampedVersionIds(
@@ -1289,15 +1320,15 @@ void addResolvedPlaylistMedia(
                             .then(
                                 [](bool) {},
                                 [](const caf::error &err) {
-                                    // log::error("open_playlist add " + caf::to_string(err));
+                                    log::report("open_playlist", "add", caf::to_string(err));
                                 });
                     },
                     [](const caf::error &err) {
-                        // log::error("open_playlist rate " + caf::to_string(err));
+                        log::report("open_playlist", "rate", caf::to_string(err));
                     });
         },
         [](const caf::error &err) {
-            // log::error("open_playlist list media " + caf::to_string(err));
+            log::report("open_playlist", "list", caf::to_string(err));
         });
 }
 
@@ -1322,20 +1353,24 @@ void openPlaylist(
                 [&panel, playlistId, playlist, resolvedName](
                     std::vector<ReadyPlaylistMedia> ready) {
                     addResolvedPlaylistMedia(panel, playlist, ready); ///< One add after paths resolve.
-                    // log::info(
-                        // "open_playlist playlist=" + resolvedName + "|" +
-                        // std::to_string(playlistId) + " count=" + std::to_string(ready.size()));
+                    log::done(
+                        "playlist",
+                        "open",
+                        "id=" + std::to_string(playlistId) + " name=" + log::quoted(resolvedName) +
+                            " count=" + std::to_string(ready.size()));
                 },
                 [playlistId](const caf::error &err) {
-                    // log::error(
-                        // "open_playlist retrieve playlistId=" +
-                        // std::to_string(playlistId) + " " + caf::to_string(err));
+                    log::report(
+                        "open_playlist",
+                        "retrieve",
+                        "playlistId=" + std::to_string(playlistId) + " " + caf::to_string(err));
                 });
         },
         [playlistId](const caf::error &err) {
-            // log::error(
-                // "open_playlist create_playlist playlistId=" +
-                // std::to_string(playlistId) + " " + caf::to_string(err));
+            log::report(
+                "open_playlist",
+                "create",
+                "playlistId=" + std::to_string(playlistId) + " " + caf::to_string(err));
         });
 }
 
@@ -1403,7 +1438,7 @@ caf::behavior RetrieveVersionMediaActor::make_behavior() {
                 paths = resolveVersionPaths(
                     versionId, projectId, frameRange, frames, movie, uploaded);
             } catch (const std::exception &caught) {
-                // log::failure(caught); ///< A failed retrieve must not take the panel down.
+                log::failure(caught); ///< A failed retrieve must not take the panel down.
             }
             return utility::JsonStore(
                 {{"framesSpec", paths.frames_spec}, {"moviePath", paths.movie_path}});
@@ -1467,7 +1502,7 @@ caf::behavior RetrieveVersionsForPlaylistActor::make_behavior() {
                     versions.push_back({{"id", link.id}, {"name", link.name}});
                 }
             } catch (const std::exception &caught) {
-                // log::failure(caught); ///< A failed retrieve must not take the panel down.
+                log::failure(caught); ///< A failed retrieve must not take the panel down.
             }
             return utility::JsonStore(nlohmann::json{{"versions", std::move(versions)}});
         },

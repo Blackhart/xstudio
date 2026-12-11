@@ -6,14 +6,13 @@
 
 #include "pms/shared_session.hpp"
 
+#include "pms/log_scope.hpp"
 #include "pms/request_cache.hpp"
 #include "pms/env.hpp"
 #include "pms/error.hpp"
 #include "pms/ir.hpp"
-#include "pms/page.hpp"
 #include "pms/pms.hpp"
 #include "pms/shotgrid/backend.hpp"
-#include "pms/value.hpp"
 
 #if defined(PMS_HAS_FAKE) && PMS_HAS_FAKE
 #include "pms/fake/backend.hpp"
@@ -21,13 +20,10 @@
 
 #include <chrono>
 #include <cstdint>
-#include <iomanip>
 #include <memory>
 #include <mutex>
 #include <optional>
-#include <sstream>
 #include <string>
-#include <variant>
 #include <vector>
 
 namespace pms {
@@ -91,7 +87,7 @@ void notifyIdentity(ShotGridIdentityChange change) {
  * @brief Forwards one line to the installed sink when present.
  * @param message Trace body.
  */
-[[maybe_unused]] void emitInfo(std::string_view message) {
+void emitInfo(std::string_view message) {
     if (infoSink()) {
         infoSink()(message);
     }
@@ -119,7 +115,7 @@ std::string escapeQuoted(const std::string &text) {
  * @param text dump() output.
  * @return The same text without a final newline.
  */
-[[maybe_unused]] std::string trimNewline(std::string text) {
+std::string trimNewline(std::string text) {
     if (!text.empty() && text.back() == '\n') {
         text.pop_back();
     }
@@ -127,131 +123,54 @@ std::string escapeQuoted(const std::string &text) {
 }
 
 /**
- * @brief Renders one link for the page log.
- * @param link Entity object stored on a record.
- * @return `{ id, name, type, image }` with empty display fields omitted.
+ * @brief Indents every line of a dump so it sits under an IR header.
+ * @param text dump() output. A trailing newline is dropped first.
+ * @return The same lines, each prefixed with two spaces.
  */
-std::string formatLink(const Link &link) {
-    std::ostringstream out;
-    out << "{ id: " << link.id << ", name: \"" << escapeQuoted(link.name) << "\"";
-    if (!link.type.empty()) {
-        out << ", type: \"" << escapeQuoted(link.type) << "\"";
+std::string indentDump(const std::string &text) {
+    const std::string body = trimNewline(text);
+    std::string out;
+    out.reserve(body.size() + 16);
+    std::size_t start = 0;
+    while (start <= body.size()) {
+        const std::size_t end = body.find('\n', start);
+        out += "  ";
+        if (end == std::string::npos) {
+            out.append(body, start, std::string::npos);
+            break;
+        }
+        out.append(body, start, end - start);
+        out.push_back('\n');
+        start = end + 1;
     }
-    if (!link.image.empty()) {
-        out << ", image: \"" << escapeQuoted(link.image) << "\"";
-    }
-    out << " }";
-    return out.str();
+    return out;
 }
 
 /**
- * @brief Renders one record field value for the page log.
- * @param value String, int, date, link, link list, filter list, or period.
- * @return Text that fits inside a `{ key: … }` line.
+ * @brief IR header, with the active request when a scope is installed.
+ * @return `ir request=<id> catalog=<name>`, or the historical header when none is.
  */
-std::string formatFieldValue(const Value &value) {
-    if (const auto *text = std::get_if<std::string>(&value)) {
-        return "\"" + escapeQuoted(*text) + "\"";
+std::string irHeader() {
+    if (!logScopeActive()) {
+        return "request intermediate representation";
     }
-    if (const auto *number = std::get_if<std::int64_t>(&value)) {
-        return std::to_string(*number);
-    }
-    if (const auto *texts = std::get_if<std::vector<std::string>>(&value)) {
-        std::ostringstream out;
-        out << '[';
-        for (std::size_t i = 0; i < texts->size(); ++i) {
-            if (i != 0) {
-                out << ", ";
-            }
-            out << '"' << escapeQuoted((*texts)[i]) << '"';
-        }
-        out << ']';
-        return out.str(); ///< Filter list, so a log never reads it as a date.
-    }
-    if (const auto *numbers = std::get_if<std::vector<std::int64_t>>(&value)) {
-        std::ostringstream out;
-        out << '[';
-        for (std::size_t i = 0; i < numbers->size(); ++i) {
-            if (i != 0) {
-                out << ", ";
-            }
-            out << (*numbers)[i];
-        }
-        out << ']';
-        return out.str();
-    }
-    if (const auto *period = std::get_if<Period>(&value)) {
-        return std::to_string(period->count) + " " + period->unit;
-    }
-    if (const auto *bounds = std::get_if<IntBounds>(&value)) {
-        return std::to_string(bounds->low) + " .. " + std::to_string(bounds->high);
-    }
-    if (const auto *bounds = std::get_if<DateBounds>(&value)) {
-        std::ostringstream out;
-        out << std::setfill('0') << std::setw(4) << bounds->low.year << '-' << std::setw(2)
-            << bounds->low.month << '-' << std::setw(2) << bounds->low.day << " .. "
-            << std::setw(4) << bounds->high.year << '-' << std::setw(2) << bounds->high.month
-            << '-' << std::setw(2) << bounds->high.day;
-        return out.str();
-    }
-    if (const auto *flag = std::get_if<bool>(&value)) {
-        return *flag ? "true" : "false";
-    }
-    if (const auto *number = std::get_if<double>(&value)) {
-        return std::to_string(*number);
-    }
-    if (const auto *link = std::get_if<Link>(&value)) {
-        return formatLink(*link);
-    }
-    if (const auto *links = std::get_if<std::vector<Link>>(&value)) {
-        std::ostringstream out;
-        out << "[ ";
-        for (std::size_t i = 0; i < links->size(); ++i) {
-            if (i != 0) {
-                out << ", ";
-            }
-            out << formatLink((*links)[i]);
-        }
-        out << " ]";
-        return out.str();
-    }
-    const Date &date = std::get<Date>(value);
-    std::ostringstream out;
-    out << std::setfill('0') << std::setw(4) << date.year << '-' << std::setw(2) << date.month
-        << '-' << std::setw(2) << date.day;
-    return out.str();
+    const LogScopeState &scope = currentLogScope();
+    return "ir request=" + std::to_string(scope.request) + " catalog=" + scope.catalog;
 }
 
 /**
- * @brief Renders the domain page the caller receives.
- * @param source `cache` or `backend`.
- * @param entity Queried entity name.
- * @param page Rows and continuation cursor.
- * @return One `page` body, with every field on each row.
+ * @brief Cache line. The scope names the click; otherwise the entity does.
+ * @param verdict `hit`, `miss`, `miss expired`, or `bypass`.
+ * @param entity Queried entity, used when no scope is active.
+ * @return One cache line.
  */
-[[maybe_unused]] std::string formatPage(const char *source, const std::string &entity, const Page &page) {
-    std::ostringstream out;
-    out << "page source=" << source << " entity=" << entity << " rows=" << page.rows.size()
-        << " next_cursor=";
-    if (page.next_cursor) {
-        out << '"' << escapeQuoted(*page.next_cursor) << '"';
-    } else {
-        out << '-';
+std::string cacheLine(const char *verdict, const std::string &entity) {
+    if (logScopeActive()) {
+        return "cache " + logScopeFields() + "verdict=" + verdict;
     }
-    for (const Record &row : page.rows) {
-        out << "\n  { ";
-        bool first = true;
-        for (const auto &[key, value] : row.fields) {
-            if (!first) {
-                out << ", ";
-            }
-            first = false;
-            out << key << ": " << formatFieldValue(value);
-        }
-        out << " }";
-    }
-    return out.str();
+    return std::string("cache ") + verdict + " entity=" + entity;
 }
+
 
 /**
  * @brief ShotGrid site values read from the environment.
@@ -279,10 +198,10 @@ ShotGridEnv readShotGridEnv() {
  * @brief Logs the site URL and mapping path.
  * @param env Values from `readShotGridEnv`.
  */
-[[maybe_unused]] void logShotGridSite(const ShotGridEnv &env) {
-    // emitInfo(
-        // "shotgrid site url=\"" + escapeQuoted(env.url) + "\" mapping=\"" +
-        // escapeQuoted(env.mappingPath) + "\"");
+void logShotGridSite(const ShotGridEnv &env) {
+    emitInfo(
+        "shotgrid site url=\"" + escapeQuoted(env.url) + "\" mapping=\"" +
+        escapeQuoted(env.mappingPath) + "\"");
 }
 
 /**
@@ -295,20 +214,15 @@ CacheOptions buildCacheOptions(const std::string &backendName) {
     options.ttl = std::chrono::seconds(cacheTtlSeconds().value);
     options.max_bytes = static_cast<std::size_t>(cacheMaxBytes().value);
     options.backend_name = backendName;
-    // emitInfo(
-        // "cache ttl_seconds=" + std::to_string(options.ttl.count()) +
-        // " max_bytes=" + std::to_string(options.max_bytes));
     options.trace_ir = [](const Ir &ir) {
-        // emitInfo("request intermediate representation\n" + trimNewline(dump(ir)));
+        if (!logScopeActive()) {
+            emitInfo("request intermediate representation\n" + trimNewline(dump(ir)));
+            return; ///< No click is in progress: keep the historical block.
+        }
+        emitInfo(irHeader() + "\n" + indentDump(dump(ir))); ///< Same text as the cache key.
     };
     options.trace_cache = [](const char *verdict, const std::string &entity) {
-        // emitInfo(std::string("cache ") + verdict + " entity=" + entity);
-    };
-    options.trace_fallback = [](const std::string &name, const std::string &entity) {
-        // emitInfo("fallback backend=" + name + " entity=" + entity);
-    };
-    options.trace_page = [](const char *source, const std::string &entity, const Page &page) {
-        // emitInfo(formatPage(source, entity, page));
+        emitInfo(cacheLine(verdict, entity));
     };
     return options;
 }
@@ -409,13 +323,14 @@ class SharedPms {
     static std::unique_ptr<Backend> buildBackend() {
         if (usesShotGrid()) {
             const ShotGridEnv env = readShotGridEnv();
-            // logShotGridSite(env);
+            logShotGridSite(env);
             ShotGridSite site;
             site.base_url = env.url;
             auto sg = std::make_unique<ShotGridBackend>(std::move(site), env.mappingPath);
-            sg->setSearchLog(
-                [](const std::string &payload) { /* emitInfo("shotgrid payload " + payload); */ });
-            sg->setAuthLog([](const std::string &line) { /* emitInfo("shotgrid " + line); */ });
+            sg->setSearchLog([](const std::string &payload) {
+                emitInfo("shotgrid payload " + logScopeFields() + payload); ///< Path, then ms, then JSON.
+            });
+            sg->setAuthLog([](const std::string &line) { emitInfo("shotgrid " + line); });
             sg->setCredentialSink(credentialSink()); ///< A sink set before launch still applies.
             return sg;
         }

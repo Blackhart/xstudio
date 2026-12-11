@@ -100,8 +100,9 @@ class PlaylistTree : public QObject {
      * Does not clear the tree; the panel calls `clearPlaylists` first when needed.
      * The request id always moves. Applies `search_query_` when set. Reads `dal::resultView`.
      * Returns before the pages arrive.
+     * @param cause User action that started the load, such as `project` or `search`.
      */
-    void loadPlaylistListAsync();
+    void loadPlaylistListAsync(const char *cause);
 
     /**
      * @brief Stores a name-or-id filter and loads the first matching name page.
@@ -215,8 +216,9 @@ class PlaylistTree : public QObject {
     /**
      * @brief Loads the versions nested under one playlist. Does not move the request id.
      * @param playlistId Playlist the user unfolded.
+     * @param cause User action that started the load, such as `unfold`.
      */
-    void loadVersionsForPlaylistAsync(std::int64_t playlistId);
+    void loadVersionsForPlaylistAsync(std::int64_t playlistId, const char *cause);
 
     /**
      * @brief True when that playlist's versions were already loaded to the last page.

@@ -58,8 +58,9 @@ class AssetList : public QObject {
      * Rows already on screen are kept. Resets the continuation cursor. The catalog
      * starts only when a project is selected and the left tab is Asset. Passes the
      * active name/id search to the worker. Returns before the page arrives.
+     * @param cause User action that started the load, such as `project` or `search`.
      */
-    void loadAssetsAsync();
+    void loadAssetsAsync(const char *cause);
 
     /**
      * @brief Stores a name/id filter and loads the first matching page.

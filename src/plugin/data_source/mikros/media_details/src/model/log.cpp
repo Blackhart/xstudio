@@ -6,27 +6,20 @@
 
 #include "model/log.hpp"
 
-#include "xstudio/utility/logging.hpp"
+#include "pms/log_scope.hpp"
 
-#include <string>
+#include "xstudio/utility/logging.hpp"
 
 namespace xstudio::mikros_media_details::log {
 
-void info(std::string_view message) {
-    // spdlog::info("[mikros] media_details {}", message);
-}
+void info(std::string_view message) { spdlog::info("[mikros] {}", message); }
 
-void error(std::string_view message) {
-    // spdlog::error("[mikros] media_details {}", message);
-}
+void error(std::string_view message) { spdlog::error("[mikros] {}", message); }
 
-void failure(const std::exception &caught) {
-    const std::string text = caught.what();
-    if (text.rfind("shotgrid:", 0) == 0) {
-        error(std::string("shotgrid error ") + text);
-        return;
-    }
-    error(std::string("dal error ") + text);
+void failure(const std::exception &caught) { error(pms::formatFailure(caught)); }
+
+void report(const char *source, const char *step, const std::string &detail) {
+    error(pms::formatError(source, step, detail));
 }
 
 } // namespace xstudio::mikros_media_details::log

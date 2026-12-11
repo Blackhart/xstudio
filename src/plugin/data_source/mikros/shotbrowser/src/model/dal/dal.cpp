@@ -55,7 +55,7 @@ const pms::Schema *sharedSchema() {
         static bool logged = false;
         if (!logged) {
             logged = true;
-            // trace::error(std::string("schema: ") + err.what());
+            trace::report("schema", "", err.what());
         }
         return nullptr;
     }
@@ -402,7 +402,7 @@ RowPage<Row> fetchPage(
         const pms::Page page = findLimitedPage(std::move(query), limit, cursor);
         return mapPage<Row>(page);
     } catch (const std::exception &error) {
-        // trace::failure(error);
+        trace::failure(error);
         return {};
     }
 }
@@ -450,7 +450,7 @@ std::size_t versionCountFromPlaylist(const pms::Record &record) {
 
 void initialize() {
     pms::setSharedInfoLog([](std::string_view message) {
-        // ::xstudio::mikros_shotbrowser::log::info(message);
+        ::xstudio::mikros_shotbrowser::log::info(message);
     });
     // Host resolves the installed schema; pms only reads PMS_SCHEMA_PATH.
     if (!pms::schemaPath().set) {
@@ -685,7 +685,7 @@ RowPage<poco::SequenceShots> findSequenceShots(
         }
         return out;
     } catch (const std::exception &error) {
-        // trace::failure(error);
+        trace::failure(error);
         return {};
     }
 }
@@ -750,7 +750,7 @@ RowPage<poco::Playlist> findPlaylists(
         }
         return out;
     } catch (const std::exception &error) {
-        // trace::failure(error);
+        trace::failure(error);
         return {};
     }
 }
@@ -821,7 +821,7 @@ std::vector<poco::PlaylistVersionLink> findPlaylistVersionLinks(std::int64_t pla
         }
         return rows;
     } catch (const std::exception &error) {
-        // trace::failure(error);
+        trace::failure(error);
         return {};
     }
 }
@@ -867,7 +867,7 @@ std::vector<poco::PlaylistVersionMedia> findVersionsForPlaylist(std::int64_t pla
         }
         return ordered;
     } catch (const std::exception &error) {
-        // trace::failure(error);
+        trace::failure(error);
         return {};
     }
 }
@@ -918,7 +918,7 @@ findVersionListElementsByIds(const std::vector<std::int64_t> &versionIds) {
         }
         return ordered;
     } catch (const std::exception &error) {
-        // trace::failure(error);
+        trace::failure(error);
         return {};
     }
 }
@@ -950,7 +950,7 @@ std::vector<poco::VersionThumb> findVersionThumbs(const std::vector<std::int64_t
         }
         return rows;
     } catch (const std::exception &error) {
-        // trace::failure(error);
+        trace::failure(error);
         return {};
     }
 }
@@ -990,7 +990,7 @@ findVersionTranscodedMovies(const std::vector<std::int64_t> &versionIds) {
         }
         return rows;
     } catch (const std::exception &error) {
-        // trace::failure(error);
+        trace::failure(error);
         return {};
     }
 }
@@ -1006,7 +1006,7 @@ template <typename QueryT> int fetchCount(QueryT query) {
         const std::size_t total = std::move(query).count(pms::sharedSession());
         return static_cast<int>(total);
     } catch (const std::exception &error) {
-        // trace::failure(error);
+        trace::failure(error);
         return 0;
     }
 }

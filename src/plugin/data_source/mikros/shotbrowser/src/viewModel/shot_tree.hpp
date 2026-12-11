@@ -160,8 +160,9 @@ class ShotTree : public QObject {
      * Rows already on screen are kept. The request id moves only when a load
      * starts. The catalog starts only when a project is selected and the left
      * tab is Shot. Returns before the pages arrive.
+     * @param cause User action that started the load, such as `project`.
      */
-    void loadSequenceShotsAsync();
+    void loadSequenceShotsAsync(const char *cause);
 
     /**
      * @brief Clears `sequences_` and stops a load that is still running.

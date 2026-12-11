@@ -26,6 +26,8 @@ std::chrono::steady_clock::time_point RequestCache::now() const {
     return std::chrono::steady_clock::now();
 }
 
+void RequestCache::noteQuery(const Ir &ir) const { traceQuery(ir); }
+
 void RequestCache::traceQuery(const Ir &ir) const {
     if (options_.trace_ir) {
         options_.trace_ir(ir);

@@ -9,6 +9,7 @@
 #pragma once
 
 #include "pms/backend.hpp"
+#include "pms/log_scope.hpp"
 #include "pms/request_cache.hpp"
 #include "pms/env.hpp"
 #include "pms/error.hpp"

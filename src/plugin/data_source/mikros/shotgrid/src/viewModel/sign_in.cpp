@@ -6,6 +6,8 @@
 
 #include "viewModel/sign_in.hpp"
 
+#include "xstudio/utility/logging.hpp"
+
 #include "model/sign_in.hpp"
 #include "view/login_dialog.hpp"
 
@@ -200,10 +202,12 @@ void SignIn::applyResult(const utility::JsonStore &payload) {
         label_.clear();
         sessionId_.clear();
         store_.clear(panel_);
+        spdlog::info("[mikros] ui sign-out catalog=shotgrid");
         return;
     }
     signedIn_ = true;
     label_ = payload.value("label", std::string());
+    spdlog::info("[mikros] ui sign-in catalog=shotgrid user=\"{}\" cause={}", label_, op);
     const std::string refresh = payload.value("refresh_token", std::string());
     if (!refresh.empty()) {
         store_.writeRefresh(panel_, refresh); ///< The next launch uses this one-shot token.

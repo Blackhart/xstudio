@@ -165,7 +165,7 @@ void ShotBrowser::initScreens() {
 
 void ShotBrowser::loadProjects() {
     if (project_selector_) {
-        project_selector_->loadProjectsAsync(); ///< First catalog, before the panel asks.
+        project_selector_->loadProjectsAsync("open"); ///< First catalog, before the panel asks.
     }
 }
 
@@ -209,13 +209,13 @@ void ShotBrowser::initSignals() {
             shot_tree_->clearSelectedSequenceAndShot();
             asset_list_->clearSelectedAsset();
             shot_tree_->clearSequenceShotsTree(); ///< The previous project's tree must not be reused.
-            shot_tree_->loadSequenceShotsAsync();
+            shot_tree_->loadSequenceShotsAsync("project");
             asset_list_->clearAssetsTree(); ///< The previous project's assets must not be reused.
-            asset_list_->loadAssetsAsync();
+            asset_list_->loadAssetsAsync("project");
             version_list_->clearVersions(); ///< The previous project's versions must not be reused.
             playlist_tree_->clearPlaylists(); ///< The previous project's playlists must not be reused.
             version_list_->loadVersionsAsync("project"); ///< Tree scope plus the shelf still selected.
-            playlist_tree_->loadPlaylistListAsync();
+            playlist_tree_->loadPlaylistListAsync("project");
         },
         Qt::DirectConnection);
     // Left tab: reload that tab's catalog. Selection stays until the other side is chosen.
@@ -225,16 +225,16 @@ void ShotBrowser::initSignals() {
         this,
         [this](dal::BrowserMode mode) {
             if (mode == dal::BrowserMode::Shot) {
-                // log::info("ui tab browser=shot"); ///< Left tab reloads the shot catalogs.
-                shot_tree_->loadSequenceShotsAsync(); ///< Loads only on the Shot tab, and keeps a tree already stored.
+                log::info("ui tab catalog=browser mode=shot"); ///< Left tab reloads the shot catalogs.
+                shot_tree_->loadSequenceShotsAsync("browser-tab"); ///< Loads only on the Shot tab, and keeps a tree already stored.
             } else {
-                // log::info("ui tab browser=asset"); ///< Left tab reloads the asset catalogs.
-                asset_list_->loadAssetsAsync(); ///< Loads only on the Asset tab, and keeps a list already stored.
+                log::info("ui tab catalog=browser mode=asset"); ///< Left tab reloads the asset catalogs.
+                asset_list_->loadAssetsAsync("browser-tab"); ///< Loads only on the Asset tab, and keeps a list already stored.
             }
             version_list_->clearVersions(); ///< The shelf stays; the new tree scope reloads versions.
             version_list_->loadVersionsAsync("browser-tab");
             playlist_tree_->clearPlaylists();
-            playlist_tree_->loadPlaylistListAsync();
+            playlist_tree_->loadPlaylistListAsync("browser-tab");
         },
         Qt::DirectConnection);
     // Sort picked: reload versions from the first page. Playlists keep link order.
@@ -256,7 +256,7 @@ void ShotBrowser::initSignals() {
             version_list_->clearVersions(); ///< The tree selection stays; the shelf Where changes.
             playlist_tree_->clearPlaylists();
             if (dal::resultView() == ResultView::Playlist) {
-                playlist_tree_->loadPlaylistListAsync();
+                playlist_tree_->loadPlaylistListAsync("shelf");
             } else {
                 version_list_->loadVersionsAsync("shelf");
             }
@@ -269,12 +269,12 @@ void ShotBrowser::initSignals() {
         this,
         [this](ResultView view) {
             if (view == ResultView::Playlist) {
-                // log::info("ui tab result=playlist"); ///< Right tab loads playlists.
+                log::info("ui tab catalog=result mode=playlist"); ///< Right tab loads playlists.
                 version_list_->clearVersions(); ///< Versions and playlist are mutually exclusive.
                 playlist_tree_->clearPlaylists();
-                playlist_tree_->loadPlaylistListAsync();
+                playlist_tree_->loadPlaylistListAsync("result-tab");
             } else {
-                // log::info("ui tab result=versions"); ///< Right tab loads versions.
+                log::info("ui tab catalog=result mode=versions"); ///< Right tab loads versions.
                 playlist_tree_->clearPlaylists();
                 version_list_->clearVersions();
                 version_list_->loadVersionsAsync("result-tab");
@@ -291,13 +291,7 @@ void ShotBrowser::initSignals() {
                 asset_list_->clearSelectedAsset(); ///< Shot and asset are mutually exclusive.
             }
             version_list_->clearVersions();
-            const char *cause = "selection-cleared";
-            if (shotId != -1) {
-                cause = "shot"; ///< A shot click names its sequence too.
-            } else if (sequenceId != -1) {
-                cause = "sequence";
-            }
-            version_list_->loadVersionsAsync(cause);
+            version_list_->loadVersionsAsync("shot");
             playlist_tree_->reloadExpanded();
         },
         Qt::DirectConnection);
@@ -311,7 +305,7 @@ void ShotBrowser::initSignals() {
                 shot_tree_->clearSelectedSequenceAndShot(); ///< Shot and asset are mutually exclusive.
             }
             version_list_->clearVersions();
-            version_list_->loadVersionsAsync(assetId != -1 ? "asset" : "asset-cleared");
+            version_list_->loadVersionsAsync("asset");
             playlist_tree_->reloadExpanded();
         },
         Qt::DirectConnection);

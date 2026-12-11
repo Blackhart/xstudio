@@ -65,6 +65,7 @@ set(PMS_LIB_SOURCES
     "${PMS_SRC_DIR}/pms/dump.cpp"
     "${PMS_SRC_DIR}/pms/expr_json.cpp"
     "${PMS_SRC_DIR}/pms/request_cache.cpp"
+    "${PMS_SRC_DIR}/pms/log_scope.cpp"
     "${PMS_SRC_DIR}/pms/env.cpp"
     "${PMS_SRC_DIR}/pms/shared_session.cpp"
     "${PMS_SRC_DIR}/pms/shotgrid/mapping.cpp"

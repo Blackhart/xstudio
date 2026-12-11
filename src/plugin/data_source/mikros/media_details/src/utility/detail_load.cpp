@@ -6,6 +6,8 @@
 
 #include "utility/detail_load.hpp"
 
+#include "pms/log_scope.hpp"
+
 #include "model/dal/dal.hpp"
 #include "model/log.hpp"
 #include "model/poco/asset_detail.hpp"
@@ -435,7 +437,7 @@ std::int64_t publishParentDetails(
             utility::JsonStore(parentSectionsJson(parents)));
         return parents.sequence_id;
     } catch (const std::exception &error) {
-        // log::failure(error); ///< The panel stays ready with the link names.
+        log::failure(error); ///< The panel stays ready with the link names.
         return 0;
     }
 }
@@ -470,7 +472,7 @@ void publishExtraDetails(
             "version_detail_extra",
             utility::JsonStore(std::move(payload)));
     } catch (const std::exception &error) {
-        // log::failure(error); ///< The panel stays ready without the slow fields.
+        log::failure(error); ///< The panel stays ready without the slow fields.
     }
 }
 
@@ -558,10 +560,11 @@ caf::behavior MediaDetailLoadActor::make_behavior() {
                 quit(); ///< A missing token has nothing to load.
                 return;
             }
+            const pms::LogScope scope(request->request_id, "media");
             try {
                 executeMediaDetailLoad(*request); ///< Blocking finds stay on this detached thread.
             } catch (const std::exception &caught) {
-                // log::failure(caught); ///< A failed load must not take the panel down.
+                log::failure(caught); ///< A failed load must not take the panel down.
             }
             quit();
         },

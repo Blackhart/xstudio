@@ -58,8 +58,9 @@ class ProjectSelector : public QObject {
      *
      * Rows already on screen are kept. Returns before the pages arrive. Each
      * page is applied by the lambda stored here.
+     * @param cause User action that started the load, such as `open`.
      */
-    void loadProjectsAsync();
+    void loadProjectsAsync(const char *cause);
 
     /**
      * @brief Empties the project list and selects None.

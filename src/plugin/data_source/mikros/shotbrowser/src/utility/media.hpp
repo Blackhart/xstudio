@@ -118,11 +118,15 @@ bool needsSignedMovieUrl(
  * on a worker thread; the caller marshals to the UI.
  *
  * @param projectId Project id for the movie cache path.
+ * @param requestId Request id of the page that asked for these movies.
+ * @param catalog Catalog name on the summary line, such as `version_transcoded`.
  * @param rows List rows that carry frames / movie paths.
  * @param onBatchReady Called with transcoded rows that have a non-empty URL.
  */
 void scheduleVersionTranscodedResolve(
     std::int64_t projectId,
+    std::uint64_t requestId,
+    const char *catalog,
     const std::vector<poco::VersionListElement> &rows,
     std::function<void(std::vector<poco::VersionTranscodedMedia>)> onBatchReady);
 

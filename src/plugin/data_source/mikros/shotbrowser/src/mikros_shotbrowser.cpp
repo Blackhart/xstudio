@@ -31,78 +31,62 @@ using namespace xstudio::mikros_shotbrowser;
 namespace {
 
 /**
- * @brief Writes `set` or `default` after a resolved setting.
- * @param set True when the environment variable is non-empty.
- * @return The origin word.
+ * @brief Appends one text setting as `key="value" key_origin=set|default`.
+ * @param line Line under construction.
+ * @param key Short field name.
+ * @param setting Resolved value.
  */
-// const char *settingOrigin(bool set) { return set ? "set" : "default"; }
+void appendTextSetting(std::string &line, const char *key, const pms::TextSetting &setting) {
+    line += std::string(key) + "=" + trace::quoted(setting.value) + " " + key + "_origin=" +
+            (setting.set ? "set" : "default") + " ";
+}
 
 /**
- * @brief Formats one text setting for the launch log.
- * @param name Environment variable name.
+ * @brief Appends one number setting as `key=value key_origin=set|default`.
+ * @param line Line under construction.
+ * @param key Short field name.
  * @param setting Resolved value.
- * @return `name=value (set)`, `name=value (default)`, or `name=unset`.
  */
-// std::string textSettingField(const char *name, const pms::TextSetting &setting) {
-    // if (!setting.set && setting.value.empty()) {
-        // return std::string(name) + "=unset";
-    // }
-    // return std::string(name) + "=" + setting.value + " (" + settingOrigin(setting.set) + ")";
-// }
-
-/**
- * @brief Formats one numeric setting for the launch log.
- * @param name Environment variable name.
- * @param setting Resolved value.
- * @return `name=value (set)` or `name=value (default)`.
- */
-// std::string numberSettingField(const char *name, const pms::NumberSetting &setting) {
-    // return std::string(name) + "=" + std::to_string(setting.value) + " (" +
-           // settingOrigin(setting.set) + ")";
-// }
-
-/**
- * @brief Formats one Shot Browser numeric setting for the launch log.
- * @param name Environment variable name.
- * @param setting Resolved value.
- * @return `name=value (set)` or `name=value (default)`.
- */
-// std::string numberSettingField(const char *name, const constants::NumberSetting &setting) {
-    // return std::string(name) + "=" + std::to_string(setting.value) + " (" +
-           // settingOrigin(setting.set) + ")";
-// }
+template <typename Setting>
+void appendNumberSetting(std::string &line, const char *key, const Setting &setting) {
+    line += std::string(key) + "=" + std::to_string(setting.value) + " " + key + "_origin=" +
+            (setting.set ? "set" : "default") + " ";
+}
 
 /**
  * @brief Logs every Shot Browser setting and whether it came from the environment.
  */
-// void logSettings() {
-    // trace::info(
-        // std::string("env ") + textSettingField(pms::kBackend, pms::backend()) + " " +
-        // numberSettingField(pms::kCacheTtlSeconds, pms::cacheTtlSeconds()) + " " +
-        // numberSettingField(pms::kCacheBytes, pms::cacheMaxBytes()) + " " +
-        // numberSettingField(constants::kPageSize, constants::pageSize()) + " " +
-        // textSettingField(pms::kSchemaPath, pms::schemaPath()) + " " +
-        // textSettingField(pms::kShotGridUrl, pms::shotGridUrl()) + " " +
-        // textSettingField(pms::kShotGridMapping, pms::shotGridMapping()));
-// }
+void logSettings() {
+    std::string line = "startup env ";
+    appendTextSetting(line, "backend", pms::backend());
+    appendNumberSetting(line, "cache_ttl_seconds", pms::cacheTtlSeconds());
+    appendNumberSetting(line, "cache_bytes", pms::cacheMaxBytes());
+    appendNumberSetting(line, "page_size", constants::pageSize());
+    appendTextSetting(line, "schema_path", pms::schemaPath());
+    appendTextSetting(line, "shotgrid_url", pms::shotGridUrl());
+    appendTextSetting(line, "shotgrid_mapping", pms::shotGridMapping());
+    if (!line.empty() && line.back() == ' ') {
+        line.pop_back();
+    }
+    trace::info(line);
+}
 
 /**
  * @brief Logs every path the Shot Browser writes.
  */
-// void logWriteLocations() {
-    // const std::string preferences = utility::preference_path_context("PLUGIN");
-    // const std::filesystem::path root = thumb::thumbRoot();
-    // if (root.empty()) {
-        // trace::info(
-            // "writes preferences " + preferences +
-            // " (browser_mode, result_view, left_pane_width, tree_pane_width); thumbnail directory unavailable "
-            // "because HOME is not set");
-        // return;
-    // }
-    // trace::info(
-        // "writes preferences " + preferences +
-        // " (browser_mode, result_view, left_pane_width, tree_pane_width); thumbnails " + root.string());
-// }
+void logWriteLocations() {
+    const std::string preferences = utility::preference_path_context("PLUGIN");
+    const std::filesystem::path root = thumb::thumbRoot();
+    if (root.empty()) {
+        trace::info(
+            "startup writes preferences=" + trace::quoted(preferences) +
+            " detail=\"thumbnail directory unavailable\"");
+        return;
+    }
+    trace::info(
+        "startup writes preferences=" + trace::quoted(preferences) + " thumbs=" +
+        trace::quoted(root.string()));
+}
 
 } // namespace
 
@@ -114,12 +98,12 @@ MikrosShotBrowser::MikrosShotBrowser(
     try {
         dal::initialize(); ///< The shot browser context exists before any screen reads it.
         shot_browser_ = std::make_unique<ShotBrowser>(*this);
-        // logSettings();       ///< Each environment variable, and whether it is set or default.
-        // logWriteLocations(); ///< Preferences file and thumbnail directory, resolved now.
+        logSettings();       ///< Each environment variable, and whether it is set or default.
+        logWriteLocations(); ///< Preferences file and thumbnail directory, resolved now.
     } catch (const std::exception &err) {
         // A missing SHOTGRID_MAPPING throws inside this constructor. Letting it
         // escape destroys the actor while it is already a broadcast subscriber.
-        // trace::error(std::string("shot browser session: ") + err.what());
+        trace::report("session", "", err.what());
     }
     make_behavior(); ///< Sets the actor address the attributes already use.
     connect_to_ui();

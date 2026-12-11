@@ -6,6 +6,8 @@
 
 #include "utility/status_update.hpp"
 
+#include "pms/log_scope.hpp"
+
 #include "model/dal/dal.hpp"
 
 #include "xstudio/atoms.hpp"
@@ -117,6 +119,7 @@ caf::behavior StatusUpdateActor::make_behavior() {
                 quit(); ///< A missing token has nothing to write.
                 return;
             }
+            const pms::LogScope scope(request->request_id, "status");
             executeStatusUpdate(*request); ///< A failed write is mailed, not thrown to the panel.
             quit();
         },

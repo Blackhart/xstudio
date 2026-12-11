@@ -107,6 +107,16 @@ class RequestCache {
      */
     std::size_t size() const;
 
+    /**
+     * @brief Forwards one query to the IR trace without reading the table.
+     *
+     * A find without a limit never calls `find`, so the caller uses this to
+     * keep the same IR line.
+     *
+     * @param ir Query about to run.
+     */
+    void noteQuery(const Ir &ir) const;
+
   private:
     using Payload = std::variant<Page, std::size_t>; ///< Find page or count total.
 

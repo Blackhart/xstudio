@@ -224,6 +224,8 @@ template <typename Entity> class Query {
                     return checked(*cached); ///< The stored page was checked before it was stored.
                 }
             }
+        } else if (RequestCache *requestCache = session.requestCache()) {
+            requestCache->noteQuery(out); ///< Unlimited finds skip the table and its IR trace.
         }
         Page page = session.backend().find(out); ///< ShotGrid or Fake, outside the table lock.
         page = checked(page);

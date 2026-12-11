@@ -6,6 +6,8 @@
 
 #include "utility/thumbnails.hpp"
 
+#include "pms/log_scope.hpp"
+
 #include "model/dal/dal.hpp"
 #include "model/log.hpp"
 #include "utility/catalog.hpp"
@@ -269,10 +271,8 @@ struct ThumbFetchJob {
  */
 std::optional<std::pair<std::int64_t, std::string>>
 downloadOneThumb(std::int64_t projectId, const ThumbFetchJob &job) {
+    (void)projectId;
     const bool stored = thumb::writeBytesIfMissing(job.path, thumb::fetchJpeg(job.url));
-    // trace::info(
-        // "thumb projectId=" + std::to_string(projectId) + " versionId=" +
-        // std::to_string(job.version_id) + " origin=" + (stored ? "download" : "none"));
     if (!stored) {
         return std::nullopt;
     }
@@ -308,24 +308,50 @@ downloadThumbsConcurrent(std::int64_t projectId, std::vector<ThumbFetchJob> jobs
 
 } // namespace
 
+/**
+ * @brief Counts of one thumb batch, written as a single line.
+ */
+struct ThumbCounts {
+    std::size_t cache = 0;     ///< Already a file before the find.
+    std::size_t file = 0;      ///< Local path returned by ShotGrid.
+    std::size_t download = 0;  ///< JPEG written by this batch.
+    std::size_t none = 0;      ///< Empty image, unusable plan, or failed download.
+};
+
+/**
+ * @brief Writes one summary for a thumb batch.
+ * @param requestId Request id of the page that asked.
+ * @param catalog Catalog name, such as `version_thumbs`.
+ * @param counts Origins in that batch.
+ */
+void logThumbCounts(std::uint64_t requestId, const char *catalog, const ThumbCounts &counts) {
+    const std::size_t total = counts.cache + counts.file + counts.download + counts.none;
+    trace::info(
+        "thumbs request=" + std::to_string(requestId) + " catalog=" + catalog +
+        " count=" + std::to_string(total) + " cache=" + std::to_string(counts.cache) +
+        " file=" + std::to_string(counts.file) + " download=" + std::to_string(counts.download) +
+        " none=" + std::to_string(counts.none));
+}
+
 void scheduleThumbs(
     std::int64_t projectId,
+    std::uint64_t requestId,
+    const char *catalog,
     std::vector<std::int64_t> versionIds,
     std::function<void(std::vector<std::pair<std::int64_t, std::string>>)> onBatchReady) {
-    if (!onBatchReady || versionIds.empty()) {
+    if (!onBatchReady || versionIds.empty() || catalog == nullptr) {
         return;
     }
     const std::filesystem::path root = thumb::thumbRoot();
     std::vector<std::pair<std::int64_t, std::string>> cachedReady;
     std::vector<std::int64_t> needFind;
+    ThumbCounts counts;
     cachedReady.reserve(versionIds.size());
     needFind.reserve(versionIds.size());
     for (const std::int64_t versionId : versionIds) {
         const thumb::ThumbPlan cached = thumb::planHttp(root, projectId, versionId);
         if (cached.kind == thumb::ThumbKind::Ready) {
-            // trace::info(
-                // "thumb projectId=" + std::to_string(projectId) + " versionId=" +
-                // std::to_string(versionId) + " origin=cache");
+            ++counts.cache;
             cachedReady.emplace_back(versionId, thumb::toFileUrl(cached.path));
         } else {
             needFind.push_back(versionId); ///< Still need image URL from the DAL.
@@ -335,40 +361,46 @@ void scheduleThumbs(
         onBatchReady(std::move(cachedReady));
     }
     if (needFind.empty()) {
+        logThumbCounts(requestId, catalog, counts); ///< The whole batch was already on disk.
         return;
     }
-    // These ids still need an image URL from the DAL.
-    // trace::info("thumbs versions count=" + std::to_string(needFind.size()));
     std::thread([projectId,
+                 requestId,
+                 catalog,
                  root,
+                 counts,
                  needFind = std::move(needFind),
                  onBatchReady = std::move(onBatchReady)]() mutable {
-        const std::vector<poco::VersionThumb> rows = dal::findVersionThumbs(needFind);
+        std::vector<poco::VersionThumb> rows;
+        {
+            const pms::LogScope scope(requestId, catalog);
+            rows = dal::findVersionThumbs(needFind);
+        }
+        if (rows.size() < needFind.size()) {
+            counts.none += needFind.size() - rows.size(); ///< Ids the find did not return.
+        }
         std::vector<std::pair<std::int64_t, std::string>> ready;
         std::vector<ThumbFetchJob> fetchJobs;
         ready.reserve(rows.size());
         fetchJobs.reserve(rows.size());
         for (const poco::VersionThumb &row : rows) {
             if (row.image.empty()) {
-                // trace::info(
-                    // "thumb projectId=" + std::to_string(projectId) + " versionId=" +
-                    // std::to_string(row.id) + " origin=none");
+                ++counts.none;
                 continue;
             }
             const thumb::ThumbPlan plan =
                 thumb::planThumb(root, row.image, row.image_provider, projectId, row.id);
             if (plan.kind == thumb::ThumbKind::Ready) {
-                // const char *origin = row.image_provider == "file" ? "file" : "cache";
-                // trace::info(
-                    // "thumb projectId=" + std::to_string(projectId) + " versionId=" +
-                    // std::to_string(row.id) + " origin=" + origin);
+                if (row.image_provider == "file") {
+                    ++counts.file;
+                } else {
+                    ++counts.cache;
+                }
                 ready.emplace_back(row.id, thumb::toFileUrl(plan.path));
                 continue;
             }
             if (plan.kind != thumb::ThumbKind::Fetch) {
-                // trace::info(
-                    // "thumb projectId=" + std::to_string(projectId) + " versionId=" +
-                    // std::to_string(row.id) + " origin=none");
+                ++counts.none;
                 continue;
             }
             ThumbFetchJob job;
@@ -377,12 +409,18 @@ void scheduleThumbs(
             job.path = plan.path;
             fetchJobs.push_back(std::move(job));
         }
+        const std::size_t fetchCount = fetchJobs.size();
         std::vector<std::pair<std::int64_t, std::string>> downloaded =
             downloadThumbsConcurrent(projectId, std::move(fetchJobs));
+        counts.download += downloaded.size();
+        if (downloaded.size() < fetchCount) {
+            counts.none += fetchCount - downloaded.size();
+        }
         ready.insert(
             ready.end(),
             std::make_move_iterator(downloaded.begin()),
             std::make_move_iterator(downloaded.end()));
+        logThumbCounts(requestId, catalog, counts);
         if (!ready.empty()) {
             onBatchReady(std::move(ready)); ///< One flush after file hits and downloads.
         }
@@ -398,6 +436,8 @@ void scheduleOneThumb(
     }
     scheduleThumbs(
         projectId,
+        0,
+        "version_thumbs",
         {versionId},
         [onReady = std::move(onReady)](
             std::vector<std::pair<std::int64_t, std::string>> ready) {

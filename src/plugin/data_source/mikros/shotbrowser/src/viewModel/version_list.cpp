@@ -17,14 +17,11 @@
 #include <caf/make_counted.hpp>
 #include <caf/unit.hpp>
 
-#include "xstudio/utility/logging.hpp"
-
 #include <QCoreApplication>
 #include <QQmlEngine>
 #include <QThread>
 #include <QtQml>
 
-#include <chrono>
 #include <unordered_set>
 #include <utility>
 
@@ -36,63 +33,6 @@ using namespace xstudio::mikros_shotbrowser;
 namespace xstudio::mikros_shotbrowser {
 
 VersionList *qml_version_list = nullptr; ///< Instance exposed to QML as VersionListBridge.
-
-/**
- * @brief Milliseconds since `started`.
- * @param started Clock reading taken at enter.
- * @return Elapsed milliseconds.
- */
-long long elapsedMs(std::chrono::steady_clock::time_point started) {
-    return std::chrono::duration_cast<std::chrono::milliseconds>(
-               std::chrono::steady_clock::now() - started)
-        .count();
-}
-
-/**
- * @brief Logs one version-list handler for the scope lifetime.
- */
-struct HandlerSpan {
-    const char *name = "";            ///< Handler class name.
-    const char *catalog = "";         ///< Message catalog.
-    std::uint64_t request_id = 0;     ///< Id carried by the message.
-    std::chrono::steady_clock::time_point started = std::chrono::steady_clock::now();
-
-    /**
-     * @brief Logs the handler enter.
-     * @param handlerName Handler class name.
-     * @param catalogName Message catalog.
-     * @param requestId Id carried by the message.
-     */
-    HandlerSpan(const char *handlerName, const char *catalogName, std::uint64_t requestId)
-        : name(handlerName), catalog(catalogName), request_id(requestId) {
-        spdlog::info(
-            "[mikros] version-list handler enter name={} catalog={} request={}",
-            name,
-            catalog,
-            request_id);
-    }
-
-    /** @brief Logs the handler exit and the time spent applying the message. */
-    ~HandlerSpan() {
-        spdlog::info(
-            "[mikros] version-list handler exit name={} catalog={} request={} ms={}",
-            name,
-            catalog,
-            request_id,
-            elapsedMs(started));
-    }
-};
-
-/**
- * @brief Logs a page dropped because a newer version load started.
- * @param where Apply step that noticed the stale id.
- * @param requestId Id on the message.
- * @param current Id the list accepts now.
- */
-void logVersionAbort(const char *where, std::uint64_t requestId, std::uint64_t current) {
-    spdlog::info(
-        "[mikros] version-list abort where={} request={} current={}", where, requestId, current);
-}
 
 using CatalogView = caf::const_typed_message_view<
     data_source::put_data_atom,
@@ -138,12 +78,10 @@ class VersionPageHandler : public caf::detail::behavior_impl {
         if (catalog != "version" && catalog != "version_count") {
             return false; ///< Another catalog: the next handler continues.
         }
-        const std::uint64_t requestId = caf::get<1>(view);
-        [[maybe_unused]] const HandlerSpan span("VersionPageHandler", catalog.c_str(), requestId);
         if (catalog == "version_count") {
-            list_->updateVersionFooter(requestId, caf::get<13>(view));
+            list_->updateVersionFooter(caf::get<1>(view), caf::get<13>(view));
         } else {
-            list_->updateVersionList(requestId, caf::get<12>(view), caf::get<13>(view));
+            list_->updateVersionList(caf::get<1>(view), caf::get<12>(view), caf::get<13>(view));
         }
         visitor(caf::unit);
         return true;
@@ -181,8 +119,6 @@ class VersionThumbHandler : public caf::detail::behavior_impl {
         if (caf::get<2>(view) != "version_thumbs") {
             return false; ///< Another catalog: the next handler continues.
         }
-        [[maybe_unused]] const HandlerSpan span(
-            "VersionThumbHandler", "version_thumbs", caf::get<1>(view));
         const std::int64_t projectId = caf::get<3>(view);
         const utility::JsonStore &payload = caf::get<13>(view);
         rememberThumbs(projectId, payload); ///< Playlist can reuse these URLs via thumbFor.
@@ -225,10 +161,7 @@ class VersionTranscodedHandler : public caf::detail::behavior_impl {
             return false; ///< Another catalog: the next handler continues.
         }
         const std::uint64_t requestId = caf::get<1>(view);
-        [[maybe_unused]] const HandlerSpan span(
-            "VersionTranscodedHandler", "version_transcoded", requestId);
         if (requestId != list_->version_request_id_->load()) {
-            logVersionAbort("version-transcoded", requestId, list_->version_request_id_->load());
             visitor(caf::unit);
             return true; ///< clearVersions bumped the id; drop the stale batch.
         }
@@ -299,7 +232,7 @@ void VersionList::adoptUiThread() {
     }
     moveToThread(app->thread()); ///< Children, including `cards_`, follow this object.
     if (thread() != app->thread()) {
-        // trace::error("version list stayed off the UI thread"); ///< The view would count inserted rows twice.
+        trace::report("version_list", "", "stayed off the UI thread"); ///< The view would count inserted rows twice.
     }
 }
 
@@ -380,23 +313,15 @@ std::shared_ptr<const pms::ExprNode> versionShelfWhere() {
 
 void VersionList::loadVersionsAsync(const char *cause) {
     if (dal::selectedProject() == -1) {
-        spdlog::info("[mikros] version-list load skip cause={} reason=no-project", cause);
         return; ///< No project: leave whatever clearVersions already emptied.
     }
-    const auto started = std::chrono::steady_clock::now();
     next_cursor_.reset(); ///< A new first page replaces any pending continuation.
     more_incoming_ = false;
     const std::uint64_t requestId = ++(*version_request_id_); ///< Stop the version fetch already running.
+    trace::load(requestId, "version", cause);
+    trace::load(requestId, "version_count", cause);
     const std::int64_t projectId = dal::selectedProject();
     const VersionParents parents = readVersionParents();
-    spdlog::info(
-        "[mikros] version-list load enter cause={} request={} project={} sequence={} shot={} asset={}",
-        cause,
-        requestId,
-        projectId,
-        parents.sequenceId.value_or(-1),
-        parents.shotId.value_or(-1),
-        parents.assetId.value_or(-1));
     const std::optional<std::string> nameOrId = activeSearchQuery();
     const std::shared_ptr<const pms::ExprNode> where = versionShelfWhere();
     CatalogLoadRequest request = makeCatalogRequest(
@@ -418,16 +343,11 @@ void VersionList::loadVersionsAsync(const char *cause) {
     counts.where = where;
     counts.generation = version_request_id_; ///< Drop a stale footer with the pages.
     launchCatalogLoad(panel_.system(), std::move(counts));
-    spdlog::info(
-        "[mikros] version-list load exit cause={} request={} ms={}",
-        cause,
-        requestId,
-        elapsedMs(started));
 }
 
 void VersionList::loadVersionsFromNameOrIdAsync(const std::string &text) {
     // Empty text clears the filter and reloads.
-    // trace::info("ui search versions text=" + trace::quoted(text));
+    trace::info("ui search catalog=version text=" + trace::quoted(text));
     search_query_ = text; ///< Empty clears the filter; the DAL trims before Where.
     loadVersionsAsync("search");
 }
@@ -436,11 +356,10 @@ void VersionList::loadMoreVersionsAsync() {
     if (dal::selectedProject() == -1 || !next_cursor_ || more_incoming_) {
         return; ///< Nothing left to fetch, or a more-page is already on the way.
     }
-    // trace::info("ui scroll versions"); ///< The next version page follows this line.
-    const auto started = std::chrono::steady_clock::now();
+    trace::info("ui scroll catalog=version"); ///< The next version page follows this line.
     more_incoming_ = true;
     const std::uint64_t requestId = version_request_id_->load(); ///< Same generation as the first page.
-    spdlog::info("[mikros] version-list load enter cause=scroll request={}", requestId);
+    trace::load(requestId, "version", "scroll");
     const std::int64_t projectId = dal::selectedProject();
     const VersionParents parents = readVersionParents();
     CatalogLoadRequest request =
@@ -454,10 +373,6 @@ void VersionList::loadMoreVersionsAsync() {
     request.sort = dal::versionSort(); ///< Same order as the pages already on screen.
     request.generation = version_request_id_; ///< Drop the page when clearVersions moves the id.
     launchCatalogLoad(panel_.system(), std::move(request));
-    spdlog::info(
-        "[mikros] version-list load exit cause=scroll request={} ms={}",
-        requestId,
-        elapsedMs(started));
 }
 
 void VersionList::clearVersions() {
@@ -501,10 +416,13 @@ std::string formatVersionFooter(std::size_t loaded, int total) {
 void VersionList::updateVersionFooter(
     std::uint64_t requestId, const utility::JsonStore &payload) {
     if (requestId != version_request_id_->load()) {
-        logVersionAbort("version-footer", requestId, version_request_id_->load());
+        trace::drop("version_count", requestId); ///< clearVersions bumped the id on selection change.
         return;
     }
     version_total_ = payload.value("versions", 0);
+    const std::size_t total =
+        version_total_ < 0 ? std::size_t{0} : static_cast<std::size_t>(version_total_);
+    trace::apply(requestId, "version_count", total);
     refreshFooterValue();
 }
 
@@ -531,7 +449,7 @@ void VersionList::clearVersionsLoadedFlag() {
 void VersionList::updateVersionList(
     std::uint64_t requestId, bool /*append*/, const utility::JsonStore &payload) {
     if (requestId != version_request_id_->load()) {
-        logVersionAbort("version-page", requestId, version_request_id_->load());
+        trace::drop("version", requestId); ///< clearVersions bumped the id on project/parents change.
         return;
     }
     if (payload.contains("next_cursor") && payload.at("next_cursor").is_string()) {
@@ -544,6 +462,7 @@ void VersionList::updateVersionList(
         payload.contains("rows") ? utility::JsonStore(payload.at("rows")) : payload;
     const std::vector<poco::VersionListElement> rows =
         rowsFromJson<poco::VersionListElement>(rowsJson);
+    trace::apply(requestId, "version", rows.size());
     addVersionCards(rows, requestId);
     const std::int64_t projectId = dal::selectedProject();
     std::vector<std::int64_t> versionIds;
@@ -561,7 +480,7 @@ void VersionList::addVersionCards(
         return; ///< The ListView inserts these cards on the UI thread.
     }
     if (requestId != version_request_id_->load()) {
-        logVersionAbort("version-cards", requestId, version_request_id_->load());
+        trace::drop("version", requestId); ///< clearVersions bumped the id before this page was shown.
         return;
     }
     const std::vector<poco::VersionListElement> newRows = findUnknownVersionRows(rows);
@@ -646,10 +565,13 @@ void VersionList::scheduleVersionThumbs(
         return;
     }
     const caf::weak_actor_ptr panel = caf::actor_cast<caf::weak_actor_ptr>(&panel_);
+    const std::uint64_t requestId = version_request_id_->load();
     scheduleThumbs(
         projectId,
+        requestId,
+        "version_thumbs",
         std::move(versionIds),
-        [panel, projectId](std::vector<std::pair<std::int64_t, std::string>> ready) {
+        [panel, projectId, requestId](std::vector<std::pair<std::int64_t, std::string>> ready) {
             if (ready.empty()) {
                 return;
             }
@@ -659,7 +581,7 @@ void VersionList::scheduleVersionThumbs(
             }
             sendCatalog(
                 panel,
-                0,
+                requestId,
                 "version_thumbs",
                 projectId,
                 {},
@@ -677,6 +599,8 @@ void VersionList::scheduleVersionTranscoded(
     const std::uint64_t requestId = version_request_id_->load();
     scheduleVersionTranscodedResolve(
         projectId,
+        requestId,
+        "version_transcoded",
         rows,
         [panel, projectId, requestId](std::vector<poco::VersionTranscodedMedia> ready) {
             if (ready.empty()) {
@@ -763,16 +687,16 @@ void VersionList::open_version(const std::string &text) {
     try {
         body = nlohmann::json::parse(text);
     } catch (const std::exception &) {
-        // log::error("open_version request is not json");
+        log::report("open_version", "json", "request is not json");
         return;
     }
     if (!body.is_object()) {
         return;
     }
     const std::int64_t versionId = body.value("versionId", std::int64_t{0});
-    // trace::info(
-        // "ui open version id=" + std::to_string(versionId) + " name=" +
-        // trace::quoted(body.value("name", std::string()))); ///< Open loads paths when missing.
+    trace::info(
+        "ui open catalog=version id=" + std::to_string(versionId) + " name=" +
+        trace::quoted(body.value("name", std::string()))); ///< Open loads paths when missing.
     const std::int64_t projectId =
         dal::selectedProject() == -1 ? std::int64_t{0} : dal::selectedProject();
     std::string frameRange = body.value("frameRange", std::string());
@@ -811,16 +735,16 @@ void VersionList::preview_version(const std::string &text) {
     try {
         body = nlohmann::json::parse(text);
     } catch (const std::exception &) {
-        // log::error("preview_version request is not json");
+        log::report("preview_version", "json", "request is not json");
         return;
     }
     if (!body.is_object()) {
         return;
     }
     const std::int64_t versionId = body.value("versionId", std::int64_t{0});
-    // trace::info(
-        // "ui preview version id=" + std::to_string(versionId) + " name=" +
-        // trace::quoted(body.value("name", std::string()))); ///< Preview loads one version.
+    trace::info(
+        "ui preview catalog=version id=" + std::to_string(versionId) + " name=" +
+        trace::quoted(body.value("name", std::string()))); ///< Preview loads one version.
     const std::int64_t projectId =
         dal::selectedProject() == -1 ? std::int64_t{0} : dal::selectedProject();
     std::string frameRange = body.value("frameRange", std::string());

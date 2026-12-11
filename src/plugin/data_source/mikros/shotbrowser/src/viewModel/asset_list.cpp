@@ -161,16 +161,16 @@ void AssetList::setSelectedAsset(std::int64_t assetId) {
         if (asset_ && !asset_->value().empty()) {
             asset_->set_value("", false); ///< Do not re-enter the asset handler.
         }
-        // trace::select("asset", false, 0, {});
+        trace::select("asset", false, 0, {});
     } else {
-        // std::optional<poco::Asset> asset;
-        // for (const poco::Asset &row : assets_) {
-        //     if (row.id == assetId) {
-        //         asset = row;
-        //         break;
-        //     }
-        // }
-        // logSelection("asset", asset);
+        std::optional<poco::Asset> asset;
+        for (const poco::Asset &row : assets_) {
+            if (row.id == assetId) {
+                asset = row;
+                break;
+            }
+        }
+        logSelection("asset", asset);
     }
     emit onAssetSelected(assetId);
 }
@@ -187,13 +187,15 @@ bool AssetList::checkBrowserModeIsAsset() const {
     return dal::browserMode() == dal::BrowserMode::Asset;
 }
 
-void AssetList::loadAssetsAsync() {
+void AssetList::loadAssetsAsync(const char *cause) {
     if (!assets_.empty() || !checkProjectSelected() || !checkBrowserModeIsAsset()) {
         return; ///< List already loaded, no project, or the shot tab is showing.
     }
     next_cursor_.reset(); ///< A new first page replaces any pending continuation.
     more_incoming_ = false;
     const std::uint64_t requestId = ++(*asset_request_id_); ///< Stop the asset fetch already running.
+    trace::load(requestId, "asset", cause);
+    trace::load(requestId, "asset_count", cause);
     const std::int64_t projectId = dal::selectedProject();
     const std::optional<std::string> nameOrId = activeSearchQuery();
     CatalogLoadRequest pages =
@@ -210,18 +212,19 @@ void AssetList::loadAssetsAsync() {
 
 void AssetList::loadAssetsFromNameOrIdAsync(const std::string &text) {
     // Empty text clears the filter and reloads.
-    // trace::info("ui search assets text=" + trace::quoted(text));
+    trace::info("ui search catalog=asset text=" + trace::quoted(text));
     search_query_ = text; ///< Empty clears the filter; the DAL trims before Where.
-    loadAssetsAsync();
+    loadAssetsAsync("search");
 }
 
 void AssetList::loadMoreAssetsAsync() {
     if (dal::selectedProject() == -1 || !next_cursor_ || more_incoming_) {
         return; ///< Nothing left to fetch, or a more-page is already on the way.
     }
-    // trace::info("ui scroll assets"); ///< The next asset page follows this line.
+    trace::info("ui scroll catalog=asset"); ///< The next asset page follows this line.
     more_incoming_ = true;
     const std::uint64_t requestId = asset_request_id_->load(); ///< Same generation as the first page.
+    trace::load(requestId, "asset", "scroll");
     CatalogLoadRequest request =
         makeCatalogRequest(&panel_, CatalogKind::Asset, requestId, dal::selectedProject());
     request.cursor = next_cursor_;
@@ -307,13 +310,21 @@ caf::message_handler AssetList::message_handler_extensions() {
                      bool append,
                      const utility::JsonStore &payload) {
         if (requestId != asset_request_id_->load()) {
-            // trace::drop("asset", requestId);
+            trace::drop("asset", requestId);
             return;
         }
         if (catalog == "asset_count") {
+            const int assets = payload.value("assets", 0);
+            trace::apply(
+                requestId, "asset_count", assets < 0 ? std::size_t{0} : static_cast<std::size_t>(assets));
             updateAssetFooter(payload);
             return;
         }
+        std::size_t rows = 0;
+        if (payload.contains("rows") && payload.at("rows").is_array()) {
+            rows = payload.at("rows").size();
+        }
+        trace::apply(requestId, "asset", rows);
         updateAssetList(append, payload);
     };
     caf::detail::behavior_impl::pointer handler = caf::make_counted<AssetPageHandler>(std::move(apply));

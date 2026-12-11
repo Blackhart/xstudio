@@ -41,17 +41,17 @@ constexpr const char *kAttrsGroup = "mikros_media_details_attributes";
  * @param text Raw URL.
  * @return Text safe to wrap in double quotes.
  */
-// std::string escapeQuoted(const std::string &text) {
-//     std::string out;
-//     out.reserve(text.size());
-//     for (const char ch : text) {
-//         if (ch == '\\' || ch == '"') {
-//             out.push_back('\\');
-//         }
-//         out.push_back(ch);
-//     }
-//     return out;
-// }
+std::string escapeQuoted(const std::string &text) {
+    std::string out;
+    out.reserve(text.size());
+    for (const char ch : text) {
+        if (ch == '\\' || ch == '"') {
+            out.push_back('\\');
+        }
+        out.push_back(ch);
+    }
+    return out;
+}
 
 /**
  * @brief Opens one page in the desktop browser.
@@ -94,7 +94,7 @@ void openUrlInBrowser(const std::string &url) {
     posix_spawn_file_actions_destroy(&actions);
     posix_spawnattr_destroy(&attr);
     if (error != 0) {
-        // log::error(std::string("ui open shotgrid browser failed: ") + std::strerror(error));
+        log::report("shotgrid", "browser", std::strerror(error));
     }
 }
 
@@ -278,7 +278,7 @@ void MediaDetails::openShotgridUrl(const std::string &url) {
         return; ///< The clear before a repeat click is not a new link.
     }
     // Names the ShotGrid page the user clicked.
-    // log::info("ui open shotgrid url=\"" + escapeQuoted(url) + "\"");
+    log::info("ui open catalog=shotgrid url=\"" + escapeQuoted(url) + "\"");
     openUrlInBrowser(url); ///< Qt.openUrlExternally inherits LD_LIBRARY_PATH and fails.
 }
 
@@ -348,9 +348,9 @@ void MediaDetails::on_screen_media_changed(
                     showNotMikros(mediaDetails);
                     return;
                 }
-                // log::info(
-                    // "ui select media version=" +
-                    // std::to_string(*versionId)); ///< The detail find follows this media change.
+                log::info(
+                    "ui select catalog=media request=" + std::to_string(generation) +
+                    " version=" + std::to_string(*versionId)); ///< The detail find follows this media change.
                 loadVersionDetailsFromIdAsync(*versionId, mediaDetails, generation);
             },
             [=](const caf::error &) {
@@ -373,6 +373,7 @@ void MediaDetails::applyThumbnail(
         versionId,
         std::move(image),
         std::move(imageProvider),
+        generation,
         [panel, generation](std::string fileUrl) {
             anon_mail(
                 data_source::put_data_atom_v,

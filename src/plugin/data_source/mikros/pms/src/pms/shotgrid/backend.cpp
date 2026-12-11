@@ -7,11 +7,8 @@
 #include "pms/shotgrid/backend.hpp"
 
 #include "pms/error.hpp"
-#include "pms/find_trace.hpp"
 #include "pms/shotgrid/field_schema.hpp"
 #include "pms/shotgrid/translate.hpp"
-
-#include <chrono>
 
 #include <cpp-httplib/httplib.h>
 #include <nlohmann/json.hpp>
@@ -21,41 +18,6 @@
 #include <vector>
 
 namespace {
-
-/**
- * @brief Logs ShotGrid enter and exit for a version-list find.
- *
- * Exit still runs when `postSearch` throws.
- */
-struct ShotGridTiming {
-    const pms::FindTrace *trace = nullptr; ///< Null skips both lines.
-    std::chrono::steady_clock::time_point started{};
-    bool open = false; ///< True after the enter line.
-
-    /**
-     * @brief Logs enter when a version-list trace is active.
-     * @param active Trace for this thread, or null.
-     * @param start Clock reading taken before the HTTP call.
-     */
-    ShotGridTiming(const pms::FindTrace *active, std::chrono::steady_clock::time_point start)
-        : trace(active), started(start) {
-        if (!trace) {
-            return;
-        }
-        pms::logFindTrace("enter", trace, 0); ///< HTTP is about to start, after the cache lock.
-        open = true;
-    }
-
-    /** @brief Logs the HTTP duration, including a 401 retry. */
-    ~ShotGridTiming() {
-        if (!open) {
-            return;
-        }
-        const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::steady_clock::now() - started);
-        pms::logFindTrace("exit", trace, elapsed.count());
-    }
-};
 
 /**
  * @brief Access token parsed from a successful auth body. Not stored yet.
@@ -153,6 +115,16 @@ std::unique_ptr<httplib::Client> openHttpClient(const std::string &baseUrl) {
         std::string("shotgrid: ") + what + " (" + httplib::to_string(response.error()) + ")");
 }
 
+/**
+ * @brief Whole milliseconds since `started`.
+ * @param started Clock value taken just before the HTTP call.
+ * @return Elapsed time. Zero when the call returns in the same millisecond.
+ */
+std::int64_t millisecondsSince(std::chrono::steady_clock::time_point started) {
+    const auto elapsed = std::chrono::steady_clock::now() - started;
+    return std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count();
+}
+
 } // namespace
 
 ShotGridBackend::ShotGridBackend(ShotGridSite site, const std::string &mapping_path)
@@ -240,8 +212,10 @@ httplib::Params ShotGridBackend::buildAuthParams() const {
 httplib::Result ShotGridBackend::postAuth(const httplib::Params &params) {
     auto client = openHttpClient(site_.base_url);
     const httplib::Headers headers = {{"Accept", kAcceptJson}};
-    httplib::Result response =
-        client->Post(std::string(kApiRoot) + "/auth/access_token", headers, params);
+    const std::string path = std::string(kApiRoot) + "/auth/access_token";
+    const auto started = std::chrono::steady_clock::now(); ///< The token grant is its own request.
+    httplib::Result response = client->Post(path, headers, params);
+    logRequest("POST " + path, millisecondsSince(started), nullptr); ///< The params carry the token.
     if (!response) {
         throwIfNoHttpResponse("auth request failed", response);
     }
@@ -257,7 +231,7 @@ void ShotGridBackend::storeAccessToken(const httplib::Result &response) {
         refresh_token_ = std::move(*issued.refresh);
     }
     token_expires_ = std::chrono::steady_clock::now() + std::chrono::seconds(issued.expiresIn);
-    // logAuth(issued.expiresIn);
+    logAuth(issued.expiresIn);
     notifyCredentialSink();
 }
 
@@ -278,7 +252,7 @@ ShotGridIdentity ShotGridBackend::signInWithSessionToken(const std::string &sess
     refresh_token_ = issued.refresh;
     token_expires_ = std::chrono::steady_clock::now() + std::chrono::seconds(issued.expiresIn);
     label_ = readSignedInLabel(); ///< A failed lookup still leaves the user signed in.
-    // logAuth(issued.expiresIn);
+    logAuth(issued.expiresIn);
     notifyCredentialSink();
     return copyIdentity();
 }
@@ -301,7 +275,7 @@ ShotGridIdentity ShotGridBackend::signInWithRefreshToken(const std::string &refr
     if (label_.empty()) {
         label_ = readSignedInLabel();
     }
-    // logAuth(issued.expiresIn);
+    logAuth(issued.expiresIn);
     notifyCredentialSink();
     return copyIdentity();
 }
@@ -351,7 +325,9 @@ std::string ShotGridBackend::readSignedInLabel() const {
         {"Authorization", "Bearer " + *access_token_},
         {"Accept", kAcceptJson},
     };
+    const auto started = std::chrono::steady_clock::now();
     httplib::Result response = client->Post(url.c_str(), headers, body.dump(), kContentTypeArray);
+    logRequest(url, millisecondsSince(started), &body); ///< The filter names the current user, not a token.
     if (!response || response->status < 200 || response->status >= 300) {
         return {}; ///< The token is already stored. The label is optional.
     }
@@ -407,10 +383,10 @@ nlohmann::json ShotGridBackend::fetchFieldSchema(
             {"Authorization", "Bearer " + token},
             {"Accept", kAcceptJson},
         };
-        if (searchLog_) {
-            searchLog_("GET " + url); ///< A name_* filter shows which schema leaf was read.
-        }
-        return client->Get(url, headers);
+        const auto started = std::chrono::steady_clock::now();
+        httplib::Result response = client->Get(url, headers);
+        logRequest("GET " + url, millisecondsSince(started), nullptr); ///< The path names the schema leaf.
+        return response;
     };
     std::string token = copyAccessToken(); ///< The GET runs without `mutex_`.
     httplib::Result response = send(token);
@@ -532,10 +508,16 @@ std::string ShotGridBackend::appendPage(std::string url, const Ir &ir) const {
            std::to_string(number);
 }
 
-void ShotGridBackend::logSearch(const std::string &url, const nlohmann::json &body) const {
-    if (searchLog_) {
-        searchLog_(url + " " + body.dump());
+void ShotGridBackend::logRequest(
+    const std::string &url, std::int64_t milliseconds, const nlohmann::json *body) const {
+    if (!searchLog_) {
+        return;
     }
+    std::string line = url + " ms=" + std::to_string(milliseconds); ///< Duration sits before the JSON.
+    if (body) {
+        line += " " + body->dump();
+    }
+    searchLog_(std::move(line));
 }
 
 httplib::Result ShotGridBackend::sendSearch(
@@ -547,13 +529,13 @@ httplib::Result ShotGridBackend::sendSearch(
         {"Authorization", "Bearer " + accessToken},
         {"Accept", kAcceptJson},
     };
-    return client->Post(url.c_str(), headers, body.dump(), contentType);
+    const auto started = std::chrono::steady_clock::now();
+    httplib::Result response = client->Post(url.c_str(), headers, body.dump(), contentType);
+    logRequest(url, millisecondsSince(started), &body); ///< One line per attempt, including a 401 retry.
+    return response;
 }
 
 httplib::Result ShotGridBackend::postSearch(const std::string &url, const nlohmann::json &body) {
-    // logSearch(url, body);
-    const FindTrace *trace = findTrace(); ///< Set only around a version-list find or count.
-    const ShotGridTiming timing(trace, std::chrono::steady_clock::now());
     std::string token = copyAccessToken(); ///< The Post runs without `mutex_`.
     httplib::Result response = sendSearch(url, body, token);
     if (!response) {
@@ -623,12 +605,14 @@ httplib::Result ShotGridBackend::sendUpdate(
         {"Authorization", "Bearer " + accessToken},
         {"Accept", kAcceptJson},
     };
-    return client->Put(url.c_str(), headers, body.dump(), kContentTypeJson);
+    const auto started = std::chrono::steady_clock::now();
+    httplib::Result response = client->Put(url.c_str(), headers, body.dump(), kContentTypeJson);
+    logRequest(url, millisecondsSince(started), &body); ///< One line per attempt, including a 401 retry.
+    return response;
 }
 
 httplib::Result ShotGridBackend::putUpdate(
     const std::string &url, const nlohmann::json &body) {
-    // logSearch(url, body); ///< Same sink as search: path and body, no token.
     std::string token = copyAccessToken(); ///< The Put runs without `mutex_`.
     httplib::Result response = sendUpdate(url, body, token);
     if (!response) {

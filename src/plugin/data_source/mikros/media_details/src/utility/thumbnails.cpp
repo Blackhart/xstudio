@@ -238,11 +238,28 @@ std::filesystem::path thumbRoot() {
 
 } // namespace thumb
 
+/**
+ * @brief Writes the one-thumb summary.
+ * @param requestId Request id of the media selection.
+ * @param cache 1 when the file was already on disk before this call.
+ * @param file 1 when ShotGrid returned a local path.
+ * @param download 1 when a JPEG was written.
+ * @param none 1 when no image could be used.
+ */
+void logOneThumb(
+    std::uint64_t requestId, int cache, int file, int download, int none) {
+    log::info(
+        "thumbs request=" + std::to_string(requestId) +
+        " catalog=media count=1 cache=" + std::to_string(cache) + " file=" + std::to_string(file) +
+        " download=" + std::to_string(download) + " none=" + std::to_string(none));
+}
+
 void scheduleOneThumb(
     std::int64_t projectId,
     std::int64_t versionId,
     std::string image,
     std::string imageProvider,
+    std::uint64_t requestId,
     std::function<void(std::string fileUrl)> onReady) {
     if (!onReady || projectId <= 0 || versionId <= 0) {
         return;
@@ -250,37 +267,30 @@ void scheduleOneThumb(
     const std::filesystem::path root = thumb::thumbRoot();
     const ThumbPlan cached = planHttp(root, projectId, versionId);
     if (cached.kind == ThumbKind::Ready) {
-        // trace::info(
-            // "thumb projectId=" + std::to_string(projectId) + " versionId=" +
-            // std::to_string(versionId) + " origin=cache");
+        logOneThumb(requestId, 1, 0, 0, 0);
         onReady(toFileUrl(cached.path));
         return;
     }
     std::thread([projectId,
                  versionId,
+                 requestId,
                  root,
                  image = std::move(image),
                  imageProvider = std::move(imageProvider),
                  onReady = std::move(onReady)]() mutable {
         const ThumbPlan plan = planThumb(root, image, imageProvider, projectId, versionId);
         if (plan.kind == ThumbKind::Ready) {
-            // const char *origin = imageProvider == "file" ? "file" : "cache";
-            // trace::info(
-                // "thumb projectId=" + std::to_string(projectId) + " versionId=" +
-                // std::to_string(versionId) + " origin=" + origin);
+            const bool localFile = imageProvider == "file";
+            logOneThumb(requestId, localFile ? 0 : 1, localFile ? 1 : 0, 0, 0);
             onReady(toFileUrl(plan.path));
             return;
         }
         if (plan.kind != ThumbKind::Fetch) {
-            // trace::info(
-                // "thumb projectId=" + std::to_string(projectId) + " versionId=" +
-                // std::to_string(versionId) + " origin=none");
+            logOneThumb(requestId, 0, 0, 0, 1);
             return;
         }
         const bool stored = writeBytesIfMissing(plan.path, fetchJpeg(image));
-        // trace::info(
-            // "thumb projectId=" + std::to_string(projectId) + " versionId=" +
-            // std::to_string(versionId) + " origin=" + (stored ? "download" : "none"));
+        logOneThumb(requestId, 0, 0, stored ? 1 : 0, stored ? 0 : 1);
         if (stored) {
             onReady(toFileUrl(plan.path));
         }

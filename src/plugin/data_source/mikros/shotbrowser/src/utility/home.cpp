@@ -47,8 +47,9 @@ void removeTree(const std::filesystem::path &root) {
     if (folderGone(root)) {
         return;
     }
-    // log::info(
-        // "cache clear " + root.string() + " " + error.message() + "; next launch retries");
+    log::info(
+        "startup cache clear path=" + log::quoted(root.string()) + " detail=" +
+        log::quoted(error.message()));
 }
 
 } // namespace
@@ -80,7 +81,7 @@ void clearCacheFolders() {
     removeTree(thumbs); ///< Thumbnails downloaded for the version cards.
     removeTree(movies); ///< Movies downloaded when no local file exists.
     if (folderGone(thumbs) && folderGone(movies)) {
-        // log::info("cleared thumbnail and movie caches");
+        log::info("startup cache cleared");
     }
 }
 

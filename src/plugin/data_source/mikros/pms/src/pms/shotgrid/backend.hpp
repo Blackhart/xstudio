@@ -70,7 +70,9 @@ class ShotGridBackend : public Backend {
     const ShotGridSite &getSite() const { return site_; }
 
     /**
-     * @brief Records each search path and body before it is sent.
+     * @brief Records each finished HTTP call.
+     *
+     * The text is the path, then `ms=`, then the JSON when the body has no secret.
      * @param searchLog Sink. Empty disables the trace. The text has no credentials.
      */
     void setSearchLog(std::function<void(const std::string &)> searchLog);
@@ -374,8 +376,14 @@ class ShotGridBackend : public Backend {
      */
     void throwIfUpdateFailed(const httplib::Result &response) const;
 
-    /** @brief Logs the search path and body when a sink is set. */
-    void logSearch(const std::string &url, const nlohmann::json &body) const;
+    /**
+     * @brief Logs one finished HTTP call when a sink is set.
+     * @param url Path, with a method prefix when the call is not a search body.
+     * @param milliseconds Time spent in the client call.
+     * @param body Request JSON. Null when the body must stay out of the log.
+     */
+    void logRequest(
+        const std::string &url, std::int64_t milliseconds, const nlohmann::json *body) const;
 
     /**
      * @brief Turns a search response into a domain page.

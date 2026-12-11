@@ -212,10 +212,10 @@ VersionParents versionParentsOf(const CatalogLoadRequest &request);
 template <typename Row>
 void logSelection(const char *entity, const std::optional<Row> &row) {
     if (!row) {
-        // trace::select(entity, false, 0, {});
+        trace::select(entity, false, 0, {});
         return;
     }
-    // trace::select(entity, true, row->id, row->name);
+    trace::select(entity, true, row->id, row->name);
 }
 
 /**

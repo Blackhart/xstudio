@@ -227,13 +227,24 @@ void ShelfList::selectShelves(const std::vector<std::string> &shelfIds) {
     }
     store_.setActiveIds(kept);
     if (kept.empty()) {
-        // log::info("ui select shelf none"); ///< No shelf: the tree scope is enough.
+        log::info("ui select catalog=shelf none"); ///< No shelf: the tree scope is enough.
         dal::clearActiveShelf();
         emit onShelfSelected();
         return;
     }
     dal::setActiveShelf(mergeShelfFilters(filters)); ///< One map, and per entity.
-    // log::info("ui select shelves count=" + std::to_string(kept.size()));
+    std::string names;
+    for (const std::string &shelfId : kept) {
+        const std::optional<poco::Shelf> shelf = store_.findById(shelfId);
+        if (!shelf) {
+            continue;
+        }
+        if (!names.empty()) {
+            names += ",";
+        }
+        names += shelf->name;
+    }
+    log::info("ui select catalog=shelf names=" + log::quoted(names));
     emit onShelfSelected();
 }
 
@@ -265,9 +276,9 @@ void ShelfList::upsertFromJson(const nlohmann::json &payload) {
     publishShelves();
     if (!savedId.empty() && store_.hasActive(savedId)) {
         if (const std::optional<poco::Shelf> saved = store_.findById(savedId)) {
-            // log::info(
-                // "ui save shelf id=" + saved->id + " name=" +
-                // log::quoted(saved->name)); ///< The displayed shelf changed, so results reload.
+            log::info(
+                "ui save catalog=shelf id=" + saved->id + " name=" +
+                log::quoted(saved->name)); ///< The displayed shelf changed, so results reload.
         }
         selectShelves(store_.activeIds()); ///< The edited shelf stays with the others.
     }
@@ -297,7 +308,7 @@ void ShelfList::exportShelf(const std::string &shelfId, const std::string &path)
     if (shelfId.empty() || file.empty() || !store_.exportShelf(shelfId, file)) {
         return; ///< Missing shelf or unwritable path: the list stays as it is.
     }
-    // log::info("ui export shelf id=" + shelfId + " path=" + log::quoted(file));
+    log::info("ui export catalog=shelf id=" + shelfId + " path=" + log::quoted(file));
 }
 
 void ShelfList::importShelf(const std::string &path) {
@@ -314,7 +325,7 @@ void ShelfList::importShelf(const std::string &path) {
     const std::string savedId = store_.upsert(std::move(*shelf)); ///< New id, so a shared file never replaces a shelf.
     store_.save(panel_); ///< Keep the new shelf with the other user shelves.
     publishShelves(); ///< The user section shows the imported shelf.
-    // log::info("ui import shelf id=" + savedId + " path=" + log::quoted(file));
+    log::info("ui import catalog=shelf id=" + savedId + " path=" + log::quoted(file));
 }
 
 void ShelfList::moveFromJson(const nlohmann::json &payload) {

@@ -271,8 +271,8 @@ std::int64_t ProjectSelector::readSelectedProjectFromQml() const {
 
 void ProjectSelector::setSelectedProject(std::int64_t projectId) {
     dal::setSelectedProject(projectId); ///< Slots read the id that was just chosen.
-    // trace::select(
-        // "project", projectId != -1, projectId == -1 ? 0 : projectId, nameOf(projectId));
+    trace::select(
+        "project", projectId != -1, projectId == -1 ? 0 : projectId, nameOf(projectId));
     emit onProjectSelected(projectId);
 }
 
@@ -301,19 +301,22 @@ std::string ProjectSelector::nameOf(std::int64_t projectId) const {
 // Project list. Non-empty projects_ is reused. clearProjects empties it first.
 // ---------------------------------------------------------------------------
 
-void ProjectSelector::loadProjectsAsync() {
+void ProjectSelector::loadProjectsAsync(const char *cause) {
     if (!projects_.empty()) {
         return; ///< The combo already has the project list.
     }
     showProjectsPlaceholder("Loading…"); ///< The combo keeps this until the first page arrives.
-    // First project catalog of this panel session.
-    // trace::info("ui open shot browser");
     const std::uint64_t requestId = ++(*project_request_id_); ///< Drop pages from the previous project load.
+    if (std::string(cause) == "open") {
+        trace::info("ui open panel=shotbrowser"); ///< First project catalog of this panel session.
+    }
+    trace::load(requestId, "project", cause);
     page_ = [this](std::uint64_t id, bool append, const utility::JsonStore &payload) {
         if (id != project_request_id_->load()) {
-            // trace::drop("project", id);
+            trace::drop("project", id);
             return;
         }
+        trace::apply(id, "project", payload.is_array() ? payload.size() : std::size_t{0});
         updateProjectList(append, payload);
     };
     CatalogLoadRequest request =
@@ -336,7 +339,7 @@ void ProjectSelector::reloadKeepingSelection() {
     remembered_project_id_ =
         projectId == -1 ? std::nullopt : std::optional<std::int64_t>(projectId);
     clearProjects(); ///< None goes out first, so the other lists drop the old project.
-    loadProjectsAsync();
+    loadProjectsAsync("reload");
 }
 
 void ProjectSelector::restoreRememberedProject(const std::vector<poco::Project> &pageRows) {
@@ -429,7 +432,7 @@ void ProjectSelector::clearSelectionWhenHidden() {
         }
         if (!projectPassesFilters(project)) {
             // A hidden project is cleared and the catalogs reload.
-            // trace::info("ui filter projects");
+            trace::info("ui filter catalog=project id=" + std::to_string(projectId));
             clearProjectSelected(); ///< The trees follow None.
         }
         return;

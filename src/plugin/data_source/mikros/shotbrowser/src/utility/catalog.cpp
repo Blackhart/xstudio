@@ -6,17 +6,13 @@
 
 #include "utility/catalog.hpp"
 
-#include "pms/find_trace.hpp"
-
-#include "xstudio/utility/logging.hpp"
+#include "pms/log_scope.hpp"
 
 #include <caf/actor_system.hpp>
 #include <caf/event_based_actor.hpp>
 
 #include <algorithm>
-#include <chrono>
 #include <cstdint>
-#include <cstring>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -93,85 +89,6 @@ void sendCatalog(
 
 namespace {
 
-/**
- * @brief Writes one ShotGrid timing line for a version-list find.
- * @param event `enter` or `exit`.
- * @param request_id Version-list generation.
- * @param catalog `version` or `version_count`.
- * @param elapsed_ms Milliseconds since enter. Zero on enter.
- */
-void logVersionShotGrid(
-    const char *event, std::uint64_t request_id, const char *catalog, long long elapsed_ms) {
-    if (std::strcmp(event, "enter") == 0) {
-        spdlog::info(
-            "[mikros] version-list shotgrid enter catalog={} request={}", catalog, request_id);
-        return;
-    }
-    spdlog::info(
-        "[mikros] version-list shotgrid exit catalog={} request={} ms={}",
-        catalog,
-        request_id,
-        elapsed_ms);
-}
-
-/** @brief Installs the ShotGrid timing sink once. */
-void installVersionShotGridLog() {
-    static const bool installed = [] {
-        pms::setFindTraceLogger(&logVersionShotGrid);
-        return true;
-    }();
-    (void)installed;
-}
-
-/**
- * @brief Times one version-list DAL call, including the wait for the cache lock.
- *
- * Publishes the request id so the ShotGrid HTTP lines use the same id.
- */
-struct VersionQueryTimer {
-    const char *catalog = "";     ///< `version` or `version_count`.
-    std::uint64_t request_id = 0; ///< Version-list generation.
-    std::chrono::steady_clock::time_point started = std::chrono::steady_clock::now();
-    pms::FindTraceScope scope; ///< Visible to ShotGrid for this call.
-
-    /**
-     * @brief Starts the query timer and the ShotGrid trace.
-     * @param catalogName `version` or `version_count`.
-     * @param requestId Version-list generation.
-     */
-    VersionQueryTimer(const char *catalogName, std::uint64_t requestId)
-        : catalog(catalogName), request_id(requestId), scope(requestId, catalogName) {
-        installVersionShotGridLog(); ///< The HTTP lines need the sink before find runs.
-        spdlog::info(
-            "[mikros] version-list query enter catalog={} request={}", catalog, request_id);
-    }
-
-    /** @brief Logs the elapsed time, including time spent waiting on the cache lock. */
-    ~VersionQueryTimer() {
-        const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::steady_clock::now() - started);
-        spdlog::info(
-            "[mikros] version-list query exit catalog={} request={} ms={}",
-            catalog,
-            request_id,
-            elapsed.count());
-    }
-};
-
-/**
- * @brief Logs a version-list worker that stopped because a newer load started.
- * @param catalog `version` or `version_count`.
- * @param request Load whose id is no longer current.
- */
-void logVersionAbort(const char *catalog, const CatalogLoadRequest &request) {
-    const std::uint64_t current = request.generation ? request.generation->load() : 0;
-    spdlog::info(
-        "[mikros] version-list abort where=before-shotgrid catalog={} request={} current={}",
-        catalog,
-        request.request_id,
-        current);
-}
-
 std::mutex parkedMutex; ///< Serializes park and take. The actor runs on another thread.
 std::uint64_t nextToken = 0; ///< Zero is never issued. A missing take stays distinguishable.
 std::unordered_map<std::uint64_t, std::shared_ptr<CatalogLoadRequest>> parked;
@@ -242,7 +159,40 @@ VersionParents versionParentsOf(const CatalogLoadRequest &request) {
     return VersionParents{request.sequence, request.shot, request.asset};
 }
 
+/**
+ * @brief Catalog name mailed with the page of one kind.
+ * @param kind Catalog the worker is loading.
+ * @return The name `sendCatalog` already uses for that kind.
+ */
+const char *catalogName(CatalogKind kind) {
+    switch (kind) {
+    case CatalogKind::Project:
+        return "project";
+    case CatalogKind::ShotTree:
+        return "shot_tree";
+    case CatalogKind::ShotTreeCount:
+        return "shot_tree_count";
+    case CatalogKind::Asset:
+        return "asset";
+    case CatalogKind::AssetCount:
+        return "asset_count";
+    case CatalogKind::Version:
+        return "version";
+    case CatalogKind::VersionCount:
+        return "version_count";
+    case CatalogKind::PlaylistTree:
+        return "playlist_tree";
+    case CatalogKind::PlaylistCount:
+        return "playlist_count";
+    case CatalogKind::PlaylistVersions:
+        return "playlist_versions";
+    }
+    return "catalog";
+}
+
 void executeCatalogLoad(const CatalogLoadRequest &request) {
+    const pms::LogScope scope(request.request_id, catalogName(request.kind));
+    try {
     switch (request.kind) {
     case CatalogKind::Project:
         publishPages<poco::Project>(
@@ -340,10 +290,8 @@ void executeCatalogLoad(const CatalogLoadRequest &request) {
     case CatalogKind::Version: {
         const VersionParents parents = versionParentsOf(request);
         if (request.generation && request.generation->load() != request.request_id) {
-            logVersionAbort("version", request); ///< The HTTP would only block the next click.
-            return;
+            return; ///< A newer load started before this find.
         }
-        [[maybe_unused]] const VersionQueryTimer timing("version", request.request_id);
         const dal::RowPage<poco::VersionListElement> page = dal::findVersionListElements(
             request.project_id,
             dal::readPageLimit(),
@@ -375,10 +323,8 @@ void executeCatalogLoad(const CatalogLoadRequest &request) {
     case CatalogKind::VersionCount: {
         const VersionParents parents = versionParentsOf(request);
         if (request.generation && request.generation->load() != request.request_id) {
-            logVersionAbort("version_count", request); ///< The HTTP would only block the next click.
-            return;
+            return; ///< A newer load started. Do not call the DAL.
         }
-        [[maybe_unused]] const VersionQueryTimer timing("version_count", request.request_id);
         utility::JsonStore counts;
         counts["versions"] = dal::getNumberOfVersions(
             request.project_id,
@@ -486,6 +432,9 @@ void executeCatalogLoad(const CatalogLoadRequest &request) {
         return;
     }
     }
+    } catch (const std::exception &caught) {
+        log::failure(caught); ///< The scope still names this load.
+    }
 }
 
 CatalogLoadActor::CatalogLoadActor(caf::actor_config &cfg) : caf::event_based_actor(cfg) {}
@@ -500,11 +449,7 @@ caf::behavior CatalogLoadActor::make_behavior() {
                 quit(); ///< A missing token has nothing to load.
                 return;
             }
-            try {
-                executeCatalogLoad(*request); ///< Blocking find stays on this detached thread.
-            } catch (const std::exception &caught) {
-                // log::failure(caught); ///< A failed load must not take the panel down.
-            }
+            executeCatalogLoad(*request); ///< Blocking find stays on this detached thread.
             quit();
         },
     };

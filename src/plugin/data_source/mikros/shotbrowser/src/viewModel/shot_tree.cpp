@@ -512,12 +512,12 @@ void ShotTree::setSelectedSequenceAndShot(std::int64_t sequenceId, std::int64_t 
     }
     dal::setSelectedSequence(sequenceId); ///< Other screens read this id from the DAL.
     dal::setSelectedShot(shotId);
-    // trace::select(
-        // "sequence",
-        // sequenceId != -1,
-        // sequenceId == -1 ? 0 : sequenceId,
-        // getSequenceNameById(sequenceId));
-    // trace::select("shot", shotId != -1, shotId == -1 ? 0 : shotId, getShotNameById(shotId));
+    trace::select(
+        "sequence",
+        sequenceId != -1,
+        sequenceId == -1 ? 0 : sequenceId,
+        getSequenceNameById(sequenceId));
+    trace::select("shot", shotId != -1, shotId == -1 ? 0 : shotId, getShotNameById(shotId));
     sendSelectedSequenceIdAndSelectedShotIdToQml(); ///< Sync both attributes without re-entering.
     emit onSequenceAndShotSelected(sequenceId, shotId);
 }
@@ -585,11 +585,13 @@ bool ShotTree::checkBrowserModeIsShot() const {
     return dal::browserMode() == dal::BrowserMode::Shot;
 }
 
-void ShotTree::loadSequenceShotsAsync() {
+void ShotTree::loadSequenceShotsAsync(const char *cause) {
     if (!sequences_.empty() || !checkProjectSelected() || !checkBrowserModeIsShot()) {
         return; ///< Tree already loaded, no project, or the asset tab is showing.
     }
     const std::uint64_t requestId = ++(*sequence_request_id_); ///< Stop the sequence fetch already running.
+    trace::load(requestId, "shot_tree", cause);
+    trace::load(requestId, "shot_tree_count", cause);
     const std::int64_t projectId = dal::selectedProject();
     CatalogLoadRequest pages =
         makeCatalogRequest(&panel_, CatalogKind::ShotTree, requestId, projectId);
@@ -704,13 +706,21 @@ caf::message_handler ShotTree::message_handler_extensions() {
                      bool append,
                      const utility::JsonStore &payload) {
         if (requestId != sequence_request_id_->load()) {
-            // trace::drop("shot_tree", requestId);
+            trace::drop("shot_tree", requestId);
             return;
         }
         if (catalog == "shot_tree_count") {
+            const int sequences = payload.value("sequences", 0);
+            const int shots = payload.value("shots", 0);
+            trace::apply(
+                requestId,
+                "shot_tree_count",
+                static_cast<std::size_t>(std::max(sequences, 0) + std::max(shots, 0)));
             updateShotTreeFooter(payload);
             return;
         }
+        const std::size_t rows = payload.is_array() ? payload.size() : std::size_t{0};
+        trace::apply(requestId, "shot_tree", rows);
         updateSequenceShots(append, payload);
     };
     caf::detail::behavior_impl::pointer handler =
